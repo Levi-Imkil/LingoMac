@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LingoMac 沉浸式翻译",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "连接本机 LingoMac 大模型翻译中心，支持沉浸式双语网页翻译与划词翻译。",
   "permissions": [
     "storage",

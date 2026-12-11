@@ -15,6 +15,11 @@ public struct TranslatorView: View {
             headerBar
             Divider()
 
+            if !appState.isUpdateBannerDismissed, let release = appState.updateState.availableRelease {
+                updateBanner(release: release)
+                Divider()
+            }
+
             if appState.activeTab == .translate {
                 translateContent
             } else {
@@ -376,6 +381,82 @@ public struct TranslatorView: View {
         .padding(8)
         .background(Color.orange.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func updateBanner(release: UpdateReleaseInfo) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(.blue)
+                .font(.system(size: 13))
+
+            switch appState.updateState {
+            case .downloading(_, let progress, _, let total):
+                HStack(spacing: 6) {
+                    Text("正在下载 \(release.tagName)")
+                        .font(.system(size: 11.5, weight: .medium))
+                    ProgressView(value: total > 0 ? progress : nil)
+                        .frame(width: 80)
+                    if total > 0 {
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("取消") {
+                    appState.cancelUpdateDownload()
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+
+            case .downloaded(_, let localURL):
+                Text("新版本 \(release.tagName) 已下载完成")
+                    .font(.system(size: 11.5, weight: .medium))
+                Spacer()
+                Button("打开 DMG 安装") {
+                    appState.openDownloadedDMG(localURL)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+
+            default:
+                Text("发现新版本 \(release.tagName)")
+                    .font(.system(size: 11.5, weight: .medium))
+                Spacer()
+                Button("查看详情") {
+                    appState.onShowUpdateWindow?()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                if release.dmgAsset != nil {
+                    Button("下载 DMG") {
+                        appState.downloadUpdate(release)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                } else {
+                    Button("前往 GitHub") {
+                        appState.openReleasePage(release)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                }
+
+                Button {
+                    appState.isUpdateBannerDismissed = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("暂时隐藏本次提示")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color.blue.opacity(0.08))
     }
 
     private var footerStatusBar: some View {

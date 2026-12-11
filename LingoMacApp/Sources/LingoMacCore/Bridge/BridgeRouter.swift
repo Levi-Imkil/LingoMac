@@ -142,7 +142,7 @@ public final class BridgeRouter: Sendable {
             var payload: [String: Any] = [
                 "ok": true,
                 "app": "LingoMac",
-                "version": "1.0.1",
+                "version": AppVersion.currentString,
                 "authenticated": isAuthenticated
             ]
             if isAuthenticated {

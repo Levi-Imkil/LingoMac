@@ -5,6 +5,7 @@ import SwiftUI
 public final class FloatingPanelController {
     private var translatorPanel: NSPanel?
     private var settingsWindow: NSWindow?
+    private var updateWindow: NSWindow?
     private let appState: AppState
 
     public init(appState: AppState) {
@@ -36,6 +37,12 @@ public final class FloatingPanelController {
 
     public func showSettings() {
         let window = ensureSettingsWindow()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    public func showUpdateWindow() {
+        let window = ensureUpdateWindow()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -89,6 +96,28 @@ public final class FloatingPanelController {
         window.center()
 
         settingsWindow = window
+        return window
+    }
+
+    private func ensureUpdateWindow() -> NSWindow {
+        if let existing = updateWindow {
+            return existing
+        }
+
+        let hosting = NSHostingController(rootView: UpdateWindowView(appState: appState))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 390),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "LingoMac 软件更新"
+        window.minSize = NSSize(width: 440, height: 320)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = hosting
+        window.center()
+
+        updateWindow = window
         return window
     }
 

@@ -22,6 +22,9 @@ public struct SettingsView: View {
 
             ChromeBridgeTab(appState: appState)
                 .tabItem { Label("Chrome 插件", systemImage: "globe") }
+
+            UpdateSettingsTab(appState: appState)
+                .tabItem { Label("更新", systemImage: "arrow.triangle.2.circlepath") }
         }
         .padding(16)
         .frame(minWidth: 640, minHeight: 480)
@@ -576,5 +579,168 @@ private struct ChromeBridgeTab: View {
         copy.webBatchMaxItems = maxItems
         copy.webBatchMaxChars = maxChars
         appState.persistSettings(copy)
+    }
+}
+
+private struct UpdateSettingsTab: View {
+    @ObservedObject var appState: AppState
+    @State private var repoText: String = ""
+
+    var body: some View {
+        Form {
+            Section("版本信息") {
+                HStack {
+                    Text("当前版本")
+                    Spacer()
+                    Text("v\(AppVersion.currentString)")
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Text("GitHub 仓库")
+                    Spacer()
+                    TextField("owner/repo", text: $repoText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 220)
+                        .multilineTextAlignment(.trailing)
+                    Button("保存") {
+                        let cleaned = repoText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty {
+                            var copy = appState.settings
+                            copy.updateRepository = cleaned
+                            appState.persistSettings(copy)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+
+                HStack {
+                    Text("上次检查时间")
+                    Spacer()
+                    if let last = appState.settings.lastUpdateCheckAt {
+                        Text(formatDate(last))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("尚未检查")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+
+            Section("定时检查策略") {
+                Toggle("自动定时检查 GitHub 更新", isOn: Binding(
+                    get: { appState.settings.autoCheckUpdates },
+                    set: { enabled in
+                        var copy = appState.settings
+                        copy.autoCheckUpdates = enabled
+                        appState.persistSettings(copy)
+                    }
+                ))
+
+                Picker("检查频率", selection: Binding(
+                    get: { appState.settings.updateCheckInterval },
+                    set: { interval in
+                        var copy = appState.settings
+                        copy.updateCheckInterval = interval
+                        appState.persistSettings(copy)
+                    }
+                )) {
+                    ForEach(UpdateCheckInterval.allCases) { interval in
+                        Text(interval.displayName).tag(interval)
+                    }
+                }
+                .disabled(!appState.settings.autoCheckUpdates)
+
+                if let ignored = appState.settings.ignoredUpdateVersion {
+                    HStack {
+                        Text("已忽略版本：\(ignored)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("恢复提醒") {
+                            appState.clearIgnoredUpdate()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            Section("立即检查") {
+                HStack(spacing: 12) {
+                    Button {
+                        appState.checkForUpdates(manual: true)
+                    } label: {
+                        if case .checking = appState.updateState {
+                            ProgressView().scaleEffect(0.6)
+                        } else {
+                            Label("立即检查更新", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled({
+                        if case .checking = appState.updateState { return true }
+                        return false
+                    }())
+
+                    if appState.updateState.availableRelease != nil {
+                        Button("打开更新详情") {
+                            appState.onShowUpdateWindow?()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Spacer()
+                }
+
+                updateStatusLine
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            repoText = appState.settings.updateRepository
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusLine: some View {
+        switch appState.updateState {
+        case .idle:
+            Text("优先检测 GitHub Releases（支持直接下载 DMG 并自动打开），无 Release 时自动回退检测 Git Tags。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        case .checking:
+            Text("正在连接 GitHub API 检查最新版本...")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        case .upToDate:
+            Text("✓ 当前已是最新版本 (v\(AppVersion.currentString))")
+                .font(.system(size: 12))
+                .foregroundStyle(.green)
+        case .available(let info):
+            Text("✨ 发现新版本 \(info.tagName)（来源：\(info.source.displayName)）")
+                .font(.system(size: 12))
+                .foregroundStyle(.blue)
+        case .downloading(let info, let progress, _, _):
+            Text("正在下载 \(info.tagName)：\(Int((progress * 100).rounded()))%")
+                .font(.system(size: 12))
+                .foregroundStyle(.blue)
+        case .downloaded(let info, let url):
+            Text("✓ \(info.tagName) 已下载至 \(url.path)")
+                .font(.system(size: 12))
+                .foregroundStyle(.green)
+        case .failed(let err):
+            Text("✗ \(err)")
+                .font(.system(size: 12))
+                .foregroundStyle(.red)
+        }
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return fmt.string(from: date)
     }
 }

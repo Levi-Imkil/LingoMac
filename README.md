@@ -22,7 +22,7 @@ chmod +x scripts/build_app.sh scripts/build_dmg.sh
 ./scripts/build_app.sh
 open build/LingoMac.app
 
-# 打包为 DMG 安装镜像 (生成 build/LingoMac-1.0.1.dmg)
+# 打包为 DMG 安装镜像 (生成 build/LingoMac-1.0.2.dmg)
 ./scripts/build_dmg.sh
 ```
 

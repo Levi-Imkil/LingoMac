@@ -4,6 +4,7 @@ import LingoMacCore
 @MainActor
 final class LingoMacDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var updateMenuItem: NSMenuItem?
     private let appState = AppState()
     private lazy var windowController = FloatingPanelController(appState: appState)
 
@@ -24,8 +25,14 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         appState.onOpenSettingsWindow = { [weak self] in
             self?.windowController.showSettings()
         }
+        appState.onShowUpdateWindow = { [weak self] in
+            self?.windowController.showUpdateWindow()
+        }
         appState.onUpdateAlwaysOnTop = { [weak self] enabled in
             self?.windowController.setAlwaysOnTop(enabled)
+        }
+        appState.onUpdateBadgeChanged = { [weak self] release in
+            self?.refreshUpdateStatusItem(release: release)
         }
 
         appState.bootstrap()
@@ -73,6 +80,15 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        let checkUpdateItem = NSMenuItem(
+            title: "检查更新...",
+            action: #selector(checkUpdatesMenuAction),
+            keyEquivalent: ""
+        )
+        checkUpdateItem.target = self
+        menu.addItem(checkUpdateItem)
+        updateMenuItem = checkUpdateItem
 
         menu.addItem(.separator())
 
@@ -123,6 +139,39 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         windowController.showSettings()
+    }
+
+    @objc private func checkUpdatesMenuAction() {
+        if appState.updateState.availableRelease != nil {
+            windowController.showUpdateWindow()
+        } else {
+            windowController.showUpdateWindow()
+            appState.checkForUpdates(manual: true)
+        }
+    }
+
+    private func refreshUpdateStatusItem(release: UpdateReleaseInfo?) {
+        if let release {
+            updateMenuItem?.title = "✨ 发现新版本 \(release.tagName)..."
+            if let button = statusItem?.button {
+                button.image = NSImage(
+                    systemSymbolName: "character.bubble.fill",
+                    accessibilityDescription: "LingoMac 有可用更新"
+                )
+                button.image?.isTemplate = true
+                button.toolTip = "LingoMac 发现新版本 \(release.tagName)"
+            }
+        } else {
+            updateMenuItem?.title = "检查更新..."
+            if let button = statusItem?.button {
+                button.image = NSImage(
+                    systemSymbolName: "character.bubble",
+                    accessibilityDescription: "LingoMac 翻译"
+                )
+                button.image?.isTemplate = true
+                button.toolTip = "LingoMac 翻译"
+            }
+        }
     }
 
     @objc private func quitApp() {

@@ -74,7 +74,8 @@ struct LingoMacSelfTestRunner {
             ("Anthropic and Gemini payloads and parsing", testAnthropicAndGemini),
             ("Default target language resolves to Simplified Chinese", testDefaultTargetLanguage),
             ("PromptBuilder strips code fences from batch JSON", testBatchParsing),
-            ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge)
+            ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge),
+            ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService)
         ]
 
         var passed = 0
@@ -502,5 +503,94 @@ struct LingoMacSelfTestRunner {
         try assertEqual(translations.count, 2)
         try assertEqual(translations[0]["translation"] as? String, "第一段")
         try assertEqual(translations[1]["translation"] as? String, "第二段")
+    }
+
+    static func testGitHubUpdateService() throws {
+        // 1. SemanticVersion parsing & comparison
+        let v101 = try unwrap(SemanticVersion(parsing: "1.0.1"))
+        let v102 = try unwrap(SemanticVersion(parsing: "v1.0.2"))
+        let v110 = try unwrap(SemanticVersion(parsing: "v1.10.0"))
+        let v12 = try unwrap(SemanticVersion(parsing: "1.2"))
+        let v102Beta = try unwrap(SemanticVersion(parsing: "v1.0.2-beta.1"))
+
+        try assertTrue(v102 > v101)
+        try assertTrue(v110 > v12)
+        try assertTrue(v102Beta < v102)
+        try assertTrue(v102Beta > v101)
+        try assertTrue(SemanticVersion(parsing: "not-a-version") == nil)
+
+        // 2. Repository normalization & trusted URL validation
+        try assertEqual(
+            try GitHubUpdateService.normalizedRepository("https://github.com/Levi-Imkil/LingoMac.git"),
+            "Levi-Imkil/LingoMac"
+        )
+        try assertEqual(
+            try GitHubUpdateService.normalizedRepository("git@github.com:Levi-Imkil/LingoMac.git"),
+            "Levi-Imkil/LingoMac"
+        )
+        try assertTrue(GitHubUpdateService.isTrustedGitHubURL(URL(string: "https://github.com/Levi-Imkil/LingoMac/releases/download/v1.0.2/LingoMac-1.0.2.dmg")!))
+        try assertTrue(GitHubUpdateService.isTrustedGitHubURL(URL(string: "https://objects.githubusercontent.com/github-production-release-asset/123")!))
+        try assertTrue(!GitHubUpdateService.isTrustedGitHubURL(URL(string: "http://github.com/evil.dmg")!))
+        try assertTrue(!GitHubUpdateService.isTrustedGitHubURL(URL(string: "https://evil.example.com/LingoMac.dmg")!))
+
+        // 3. Releases JSON parsing (picks .dmg asset and filters untrusted URLs)
+        let releaseJSON = """
+        {
+          "tag_name": "v1.0.2",
+          "name": "LingoMac v1.0.2",
+          "body": "- 新增自动检查更新\\n- 修复若干体验问题",
+          "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/v1.0.2",
+          "published_at": "2026-12-11T12:00:00Z",
+          "assets": [
+            {
+              "name": "checksums.txt",
+              "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/v1.0.2/checksums.txt",
+              "size": 128
+            },
+            {
+              "name": "LingoMac-1.0.2.dmg",
+              "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/v1.0.2/LingoMac-1.0.2.dmg",
+              "size": 1048576
+            }
+          ]
+        }
+        """
+        let parsedRelease = try unwrap(
+            GitHubUpdateService.parseReleaseJSON(Data(releaseJSON.utf8), repository: "Levi-Imkil/LingoMac")
+        )
+        try assertEqual(parsedRelease.version, v102)
+        try assertEqual(parsedRelease.source, .release)
+        try assertEqual(parsedRelease.dmgAsset?.name, "LingoMac-1.0.2.dmg")
+        try assertEqual(parsedRelease.dmgAsset?.sizeBytes, 1048576)
+
+        // 4. Tags JSON fallback selects highest valid semver
+        let tagsJSON = """
+        [
+          {"name": "release-notes"},
+          {"name": "v1.0.1"},
+          {"name": "v1.0.3"},
+          {"name": "v1.0.2"}
+        ]
+        """
+        let parsedTag = try unwrap(
+            GitHubUpdateService.parseHighestTagJSON(Data(tagsJSON.utf8), repository: "Levi-Imkil/LingoMac")
+        )
+        try assertEqual(parsedTag.tagName, "v1.0.3")
+        try assertEqual(parsedTag.source, .tag)
+        try assertTrue(parsedTag.dmgAsset == nil)
+
+        // 5. Auto-check scheduling eligibility
+        let now = Date()
+        try assertTrue(GitHubUpdateService.shouldAutoCheck(autoEnabled: true, interval: .daily, lastCheckedAt: nil, now: now))
+        try assertTrue(!GitHubUpdateService.shouldAutoCheck(autoEnabled: true, interval: .daily, lastCheckedAt: now.addingTimeInterval(-3600), now: now))
+        try assertTrue(GitHubUpdateService.shouldAutoCheck(autoEnabled: true, interval: .daily, lastCheckedAt: now.addingTimeInterval(-25 * 3600), now: now))
+        try assertTrue(!GitHubUpdateService.shouldAutoCheck(autoEnabled: true, interval: .manualOnly, lastCheckedAt: nil, now: now))
+        try assertTrue(!GitHubUpdateService.shouldAutoCheck(autoEnabled: false, interval: .daily, lastCheckedAt: nil, now: now))
+
+        // 6. Legacy AppSettings JSON backward compatibility
+        let legacySettings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        try assertEqual(legacySettings.autoCheckUpdates, true)
+        try assertEqual(legacySettings.updateCheckInterval, .daily)
+        try assertEqual(legacySettings.updateRepository, "Levi-Imkil/LingoMac")
     }
 }

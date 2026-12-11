@@ -63,6 +63,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var alwaysOnTop: Bool
     public var maxHistoryCount: Int
 
+    public var autoCheckUpdates: Bool
+    public var updateCheckInterval: UpdateCheckInterval
+    public var updateRepository: String
+    public var ignoredUpdateVersion: String?
+    public var lastUpdateCheckAt: Date?
+
     public init(
         profiles: [ProviderProfile] = [
             ProviderPreset.openAI.makeProfile(),
@@ -89,7 +95,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         webBatchMaxItems: Int = 4,
         webBatchMaxChars: Int = 900,
         alwaysOnTop: Bool = true,
-        maxHistoryCount: Int = 100
+        maxHistoryCount: Int = 100,
+        autoCheckUpdates: Bool = true,
+        updateCheckInterval: UpdateCheckInterval = .daily,
+        updateRepository: String = "Levi-Imkil/LingoMac",
+        ignoredUpdateVersion: String? = nil,
+        lastUpdateCheckAt: Date? = nil
     ) {
         self.profiles = profiles
         self.activeProfileID = activeProfileID ?? profiles.first?.id
@@ -113,6 +124,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.webBatchMaxChars = min(max(300, webBatchMaxChars), 3000)
         self.alwaysOnTop = alwaysOnTop
         self.maxHistoryCount = maxHistoryCount
+        self.autoCheckUpdates = autoCheckUpdates
+        self.updateCheckInterval = updateCheckInterval
+        self.updateRepository = updateRepository
+        self.ignoredUpdateVersion = ignoredUpdateVersion
+        self.lastUpdateCheckAt = lastUpdateCheckAt
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -123,6 +139,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case bridgeEnabled, bridgePort, bridgeToken
         case webBatchConcurrency, webBatchMaxItems, webBatchMaxChars
         case alwaysOnTop, maxHistoryCount
+        case autoCheckUpdates, updateCheckInterval, updateRepository, ignoredUpdateVersion, lastUpdateCheckAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -155,6 +172,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.webBatchMaxChars = min(max(300, try c.decodeIfPresent(Int.self, forKey: .webBatchMaxChars) ?? 900), 3000)
         self.alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? true
         self.maxHistoryCount = try c.decodeIfPresent(Int.self, forKey: .maxHistoryCount) ?? 100
+        self.autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
+        self.updateCheckInterval = try c.decodeIfPresent(UpdateCheckInterval.self, forKey: .updateCheckInterval) ?? .daily
+        self.updateRepository = try c.decodeIfPresent(String.self, forKey: .updateRepository) ?? "Levi-Imkil/LingoMac"
+        self.ignoredUpdateVersion = try c.decodeIfPresent(String.self, forKey: .ignoredUpdateVersion)
+        self.lastUpdateCheckAt = try c.decodeIfPresent(Date.self, forKey: .lastUpdateCheckAt)
     }
 
     public var activeProfile: ProviderProfile? {

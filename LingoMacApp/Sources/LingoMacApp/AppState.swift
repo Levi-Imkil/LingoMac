@@ -16,10 +16,14 @@ public final class AppState: ObservableObject {
     public let ocrService: VisionOCRService
     public let bridgeServer: LocalBridgeServer
     public let hotkeyManager: GlobalHotkeyManager
+    public let updateService: GitHubUpdateService
+    private let notificationHelper = UpdateNotificationHelper()
 
     @Published public var settings: AppSettings
     @Published public var history: [TranslationHistoryItem]
     @Published public var bridgeStatus: LocalBridgeStatus = .stopped
+    @Published public var updateState: UpdateCheckState = .idle
+    @Published public var isUpdateBannerDismissed: Bool = false
 
     @Published public var activeTab: MainTab = .translate
     @Published public var sourceText: String = ""
@@ -42,9 +46,14 @@ public final class AppState: ObservableObject {
     public var onHideTranslatorWindow: (() -> Void)?
     public var onToggleTranslatorWindow: (() -> Void)?
     public var onOpenSettingsWindow: (() -> Void)?
+    public var onShowUpdateWindow: (() -> Void)?
     public var onUpdateAlwaysOnTop: ((Bool) -> Void)?
+    public var onUpdateBadgeChanged: ((UpdateReleaseInfo?) -> Void)?
 
     private var currentTask: Task<Void, Never>?
+    private var updateSchedulerTask: Task<Void, Never>?
+    private var updateActionTask: Task<Void, Never>?
+    private var lastNotifiedVersion: String?
 
     public init() {
         let store = SettingsStore()
@@ -58,6 +67,7 @@ public final class AppState: ObservableObject {
         self.ocrService = VisionOCRService()
         self.bridgeServer = server
         self.hotkeyManager = GlobalHotkeyManager()
+        self.updateService = GitHubUpdateService()
 
         self.settings = store.settings
         self.history = store.history
@@ -91,10 +101,17 @@ public final class AppState: ObservableObject {
         needsScreenPermission = false
         // Pre-warm Apple Vision OCR neural model silently on background queue
         ocrService.warmup(preset: settings.ocrLanguagePreset)
+
+        notificationHelper.configure { [weak self] in
+            self?.onShowUpdateWindow?()
+        }
+        restartUpdateScheduler()
     }
 
     public func shutdown() {
         currentTask?.cancel()
+        updateSchedulerTask?.cancel()
+        updateActionTask?.cancel()
         hotkeyManager.unregisterAll()
         bridgeServer.stop()
     }
@@ -127,6 +144,12 @@ public final class AppState: ObservableObject {
 
         if old.ocrLanguagePreset != updated.ocrLanguagePreset {
             ocrService.warmup(preset: updated.ocrLanguagePreset)
+        }
+
+        if old.autoCheckUpdates != updated.autoCheckUpdates ||
+            old.updateCheckInterval != updated.updateCheckInterval ||
+            old.updateRepository != updated.updateRepository {
+            restartUpdateScheduler()
         }
     }
 
@@ -397,5 +420,171 @@ public final class AppState: ObservableObject {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    // MARK: - Auto Update Checking & Downloading
+
+    public func restartUpdateScheduler() {
+        updateSchedulerTask?.cancel()
+        updateSchedulerTask = nil
+
+        guard settings.autoCheckUpdates, settings.updateCheckInterval != .manualOnly else {
+            return
+        }
+
+        updateSchedulerTask = Task { [weak self] in
+            // Short startup delay so launch feels instant
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+
+            while !Task.isCancelled {
+                guard let self else { return }
+                let due = GitHubUpdateService.shouldAutoCheck(
+                    autoEnabled: self.settings.autoCheckUpdates,
+                    interval: self.settings.updateCheckInterval,
+                    lastCheckedAt: self.settings.lastUpdateCheckAt
+                )
+                if due {
+                    await self.performUpdateCheck(manual: false)
+                }
+                // Wake up hourly to re-evaluate schedule (handles sleep/wake smoothly)
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
+        }
+    }
+
+    public func checkForUpdates(manual: Bool) {
+        if case .downloading = updateState {
+            if manual { onShowUpdateWindow?() }
+            return
+        }
+        updateActionTask?.cancel()
+        updateActionTask = Task { [weak self] in
+            await self?.performUpdateCheck(manual: manual)
+        }
+    }
+
+    private func performUpdateCheck(manual: Bool) async {
+        if case .downloading = updateState { return }
+        if manual {
+            updateState = .checking
+        }
+
+        let repo = settings.updateRepository
+        do {
+            let outcome = try await updateService.checkLatestVersion(
+                repository: repo,
+                currentVersion: AppVersion.current
+            )
+
+            let now = Date()
+            var copy = settings
+            copy.lastUpdateCheckAt = now
+            settings = copy
+            settingsStore.saveSettings(copy)
+
+            switch outcome {
+            case .upToDate:
+                updateState = .upToDate(checkedAt: now)
+                onUpdateBadgeChanged?(nil)
+
+            case .updateAvailable(let info):
+                if !manual && settings.ignoredUpdateVersion == info.tagName {
+                    updateState = .upToDate(checkedAt: now)
+                    onUpdateBadgeChanged?(nil)
+                    return
+                }
+                updateState = .available(info)
+                isUpdateBannerDismissed = false
+                onUpdateBadgeChanged?(info)
+
+                if manual {
+                    onShowUpdateWindow?()
+                } else if lastNotifiedVersion != info.tagName {
+                    lastNotifiedVersion = info.tagName
+                    notificationHelper.notifyUpdateAvailable(info)
+                }
+            }
+        } catch let err as UpdateError where err == .cancelled {
+            if case .checking = updateState {
+                updateState = .idle
+            }
+        } catch {
+            if manual {
+                updateState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    public func downloadUpdate(_ info: UpdateReleaseInfo) {
+        guard let asset = info.dmgAsset else {
+            openReleasePage(info)
+            return
+        }
+
+        updateActionTask?.cancel()
+        updateState = .downloading(info, progress: 0, downloadedBytes: 0, totalBytes: asset.sizeBytes)
+
+        updateActionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let localURL = try await self.updateService.downloadDMG(asset: asset) { progress, downloaded, total in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if case .downloading = self.updateState {
+                            self.updateState = .downloading(
+                                info,
+                                progress: progress,
+                                downloadedBytes: downloaded,
+                                totalBytes: total
+                            )
+                        }
+                    }
+                }
+                self.updateState = .downloaded(info, localURL: localURL)
+                self.openDownloadedDMG(localURL)
+            } catch let err as UpdateError where err == .cancelled {
+                self.updateState = .available(info)
+            } catch {
+                self.updateState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    public func cancelUpdateDownload() {
+        let existingRelease = updateState.availableRelease
+        updateActionTask?.cancel()
+        updateActionTask = nil
+        if let release = existingRelease {
+            updateState = .available(release)
+        } else {
+            updateState = .idle
+        }
+    }
+
+    public func openDownloadedDMG(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    public func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    public func openReleasePage(_ info: UpdateReleaseInfo) {
+        NSWorkspace.shared.open(info.htmlURL)
+    }
+
+    public func ignoreUpdate(_ info: UpdateReleaseInfo) {
+        var copy = settings
+        copy.ignoredUpdateVersion = info.tagName
+        persistSettings(copy)
+        updateState = .idle
+        isUpdateBannerDismissed = true
+        onUpdateBadgeChanged?(nil)
+    }
+
+    public func clearIgnoredUpdate() {
+        var copy = settings
+        copy.ignoredUpdateVersion = nil
+        persistSettings(copy)
     }
 }
