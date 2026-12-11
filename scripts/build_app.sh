@@ -89,8 +89,20 @@ cp "$ICNS_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 rm -f "$ICNS_PATH"
 chmod +x "$APP_BUNDLE/Contents/MacOS/LingoMac"
 
-echo "==> Ad-hoc code signing..."
-codesign --force --deep --sign - --identifier com.lingomac.app "$APP_BUNDLE"
+SIGN_IDENTITY="${LINGOMAC_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"LingoMac Local Signing"'; then
+    SIGN_IDENTITY="LingoMac Local Signing"
+  fi
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Code signing with certificate: $SIGN_IDENTITY..."
+  codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.lingomac.app "$APP_BUNDLE"
+else
+  echo "==> Ad-hoc code signing (tip: run ./scripts/setup_local_signing.sh once to keep macOS Screen Recording & Keychain permissions across updates)..."
+  codesign --force --deep --sign - --identifier com.lingomac.app "$APP_BUNDLE"
+fi
 
 echo "==> Build complete: $APP_BUNDLE"
 echo "    Run with: open \"$APP_BUNDLE\""

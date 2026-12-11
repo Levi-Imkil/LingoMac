@@ -23,8 +23,8 @@ public struct SettingsView: View {
             ChromeBridgeTab(appState: appState)
                 .tabItem { Label("Chrome 插件", systemImage: "globe") }
 
-            UpdateSettingsTab(appState: appState)
-                .tabItem { Label("更新", systemImage: "arrow.triangle.2.circlepath") }
+            AboutSettingsTab(appState: appState)
+                .tabItem { Label("关于", systemImage: "info.circle") }
         }
         .padding(16)
         .frame(minWidth: 640, minHeight: 480)
@@ -582,18 +582,42 @@ private struct ChromeBridgeTab: View {
     }
 }
 
-private struct UpdateSettingsTab: View {
+private struct AboutSettingsTab: View {
     @ObservedObject var appState: AppState
     @State private var repoText: String = ""
 
     var body: some View {
         Form {
-            Section("版本信息") {
-                HStack {
-                    Text("当前版本")
+            Section("关于 LingoMac") {
+                HStack(spacing: 12) {
+                    Image(systemName: "character.bubble.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("LingoMac")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("v\(AppVersion.currentString)")
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.12))
+                                .foregroundStyle(.blue)
+                                .clipShape(Capsule())
+                        }
+                        Text("macOS 原生大模型翻译助手 · 支持快捷键截图翻译与 Chrome 沉浸式双语插件")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    Text("v\(AppVersion.currentString)")
-                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                }
+                .padding(.vertical, 4)
+
+                HStack {
+                    Text("开源协议")
+                    Spacer()
+                    Text("MIT License")
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
 
@@ -602,7 +626,7 @@ private struct UpdateSettingsTab: View {
                     Spacer()
                     TextField("owner/repo", text: $repoText)
                         .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 220)
+                        .frame(width: 200)
                         .multilineTextAlignment(.trailing)
                     Button("保存") {
                         let cleaned = repoText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -610,6 +634,13 @@ private struct UpdateSettingsTab: View {
                             var copy = appState.settings
                             copy.updateRepository = cleaned
                             appState.persistSettings(copy)
+                        }
+                    }
+                    .controlSize(.small)
+                    Button("打开") {
+                        if let normalized = try? GitHubUpdateService.normalizedRepository(appState.settings.updateRepository),
+                           let url = URL(string: "https://github.com/\(normalized)") {
+                            NSWorkspace.shared.open(url)
                         }
                     }
                     .controlSize(.small)

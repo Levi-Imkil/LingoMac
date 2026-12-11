@@ -75,7 +75,8 @@ struct LingoMacSelfTestRunner {
             ("Default target language resolves to Simplified Chinese", testDefaultTargetLanguage),
             ("PromptBuilder strips code fences from batch JSON", testBatchParsing),
             ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge),
-            ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService)
+            ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService),
+            ("SettingsStore ISO-8601 persistence round-trip and backup safety", testSettingsStoreRoundTripAndBackup)
         ]
 
         var passed = 0
@@ -592,5 +593,41 @@ struct LingoMacSelfTestRunner {
         try assertEqual(legacySettings.autoCheckUpdates, true)
         try assertEqual(legacySettings.updateCheckInterval, .daily)
         try assertEqual(legacySettings.updateRepository, "Levi-Imkil/LingoMac")
+    }
+
+    static func testSettingsStoreRoundTripAndBackup() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lingomac_settings_rt_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let secrets = InMemorySecretStore()
+        let store1 = SettingsStore(directory: tempDir, secrets: secrets)
+        let customProfile = ProviderProfile(
+            name: "Custom Ark",
+            providerType: .openAICompatible,
+            baseURL: "https://ark.cn-beijing.volces.com/api/v3",
+            model: "deepseek-v4.1-flash-economy",
+            supportsVision: true,
+            enableThinking: false
+        )
+        let checkDate = Date(timeIntervalSince1970: 1_796_990_000)
+        store1.updateSettings { s in
+            s.profiles.append(customProfile)
+            s.activeProfileID = customProfile.id
+            s.lastUpdateCheckAt = checkDate
+        }
+
+        // Reload with a fresh SettingsStore (must decode ISO-8601 lastUpdateCheckAt without resetting!)
+        let store2 = SettingsStore(directory: tempDir, secrets: secrets)
+        try assertEqual(store2.settings.activeProfileID, customProfile.id)
+        try assertTrue(store2.settings.profiles.contains(where: { $0.id == customProfile.id && $0.name == "Custom Ark" }))
+        try assertTrue(store2.settings.lastUpdateCheckAt != nil)
+
+        // Corrupted settings.json should be backed up before reset
+        let settingsFile = tempDir.appendingPathComponent("settings.json")
+        try Data("{corrupted json".utf8).write(to: settingsFile)
+        _ = SettingsStore(directory: tempDir, secrets: secrets)
+        let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        try assertTrue(files.contains(where: { $0.hasPrefix("settings.backup-") && $0.hasSuffix(".json") }))
     }
 }

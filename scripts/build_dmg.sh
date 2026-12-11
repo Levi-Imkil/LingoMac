@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$OUT_DIR/LingoMac.app"
-VERSION="${1:-1.0.2}"
+VERSION="${1:-1.0.3}"
 DMG_NAME="LingoMac-${VERSION}.dmg"
 DMG_PATH="$OUT_DIR/$DMG_NAME"
 STAGING_DIR="$OUT_DIR/dmg_staging"
@@ -12,17 +12,13 @@ STAGING_DIR="$OUT_DIR/dmg_staging"
 # 1. Ensure latest LingoMac.app is built & signed
 "$ROOT_DIR/scripts/build_app.sh"
 
-# 2. Prepare clean DMG staging folder
+# 2. Prepare clean DMG staging folder (macOS app only, without ChromeExtension)
 echo "==> Preparing DMG staging directory..."
 rm -rf "$STAGING_DIR" "$DMG_PATH"
 mkdir -p "$STAGING_DIR"
 
 cp -R "$APP_BUNDLE" "$STAGING_DIR/LingoMac.app"
 ln -s /Applications "$STAGING_DIR/Applications"
-
-# Include ChromeExtension (without unit tests) for convenient installation
-mkdir -p "$STAGING_DIR/ChromeExtension"
-rsync -a --exclude 'tests' "$ROOT_DIR/ChromeExtension/" "$STAGING_DIR/ChromeExtension/"
 
 cat > "$STAGING_DIR/安装说明.txt" <<'TXT'
 LingoMac 安装说明
@@ -34,10 +30,10 @@ LingoMac 安装说明
 4. 快捷键：
    - ⌥ + Space ：唤起 / 隐藏翻译窗口
    - ⌥ + ⇧ + A ：框选截图翻译（首次使用需在「系统设置 → 隐私与安全性 → 屏幕录制」中授权）
-5. 安装 Chrome 插件：
-   - 打开 Chrome 访问 chrome://extensions 并开启「开发者模式」
-   - 点击「加载已解压的扩展程序」，选择本安装包中的 ChromeExtension 文件夹
-   - 将 LingoMac「设置 → Chrome 插件」中的配对密钥粘贴到插件弹窗中即可连接使用
+5. Chrome 沉浸式翻译插件：
+   - 请在 GitHub Releases 页面单独下载 LingoMac-ChromeExtension-*.zip 并解压；
+   - 打开 Chrome 访问 chrome://extensions，开启「开发者模式」→「加载已解压的扩展程序」选择解压后的目录；
+   - 将 LingoMac「设置 → Chrome 插件」中的配对密钥粘贴到插件弹窗中即可连接使用。
 TXT
 
 # 3. Create compressed UDZO DMG image

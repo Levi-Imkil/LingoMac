@@ -98,7 +98,7 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Codable, CustomS
 }
 
 public enum AppVersion {
-    public static let fallbackVersionString = "1.0.2"
+    public static let fallbackVersionString = "1.0.3"
 
     public static var currentString: String {
         if let bundleVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -109,6 +109,6 @@ public enum AppVersion {
     }
 
     public static var current: SemanticVersion {
-        SemanticVersion(parsing: currentString) ?? SemanticVersion(major: 1, minor: 0, patch: 2)
+        SemanticVersion(parsing: currentString) ?? SemanticVersion(major: 1, minor: 0, patch: 3)
     }
 }

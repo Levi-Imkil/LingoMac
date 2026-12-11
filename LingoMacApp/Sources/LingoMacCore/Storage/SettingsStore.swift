@@ -26,9 +26,26 @@ public final class SettingsStore: @unchecked Sendable {
 
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
 
-        if let data = try? Data(contentsOf: settingsURL),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            self.cachedSettings = decoded
+        if let data = try? Data(contentsOf: settingsURL) {
+            if let decoded = try? Self.decoder.decode(AppSettings.self, from: data) {
+                self.cachedSettings = decoded
+            } else if let fallbackDecoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+                // Backward compatibility if an older file encoded dates as numeric timestamps
+                self.cachedSettings = fallbackDecoded
+                if let normalized = try? Self.encoder.encode(fallbackDecoded) {
+                    try? normalized.write(to: settingsURL, options: .atomic)
+                }
+            } else {
+                // Never silently destroy an unreadable settings.json: keep a timestamped backup first
+                let stamp = Int(Date().timeIntervalSince1970)
+                let backupURL = baseDir.appendingPathComponent("settings.backup-\(stamp).json")
+                try? FileManager.default.copyItem(at: settingsURL, to: backupURL)
+
+                self.cachedSettings = AppSettings()
+                if let encoded = try? Self.encoder.encode(self.cachedSettings) {
+                    try? encoded.write(to: settingsURL, options: .atomic)
+                }
+            }
         } else {
             self.cachedSettings = AppSettings()
             if let encoded = try? Self.encoder.encode(self.cachedSettings) {

@@ -18,12 +18,18 @@ LingoMac 是一款基于 **Swift / SwiftUI** 构建的轻量级 macOS 原生菜�
 环境要求：macOS 14+，已安装 Xcode Command Line Tools（无需完整 Xcode）。
 
 ```bash
-chmod +x scripts/build_app.sh scripts/build_dmg.sh
+chmod +x scripts/*.sh
+# （可选，推荐执行一次）在本机创建固定自签名证书，后续覆盖更新不再重复询问屏幕录制与钥匙串权限
+./scripts/setup_local_signing.sh
+
 ./scripts/build_app.sh
 open build/LingoMac.app
 
-# 打包为 DMG 安装镜像 (生成 build/LingoMac-1.0.2.dmg)
+# 打包为 DMG 安装镜像（仅包含 LingoMac.app）
 ./scripts/build_dmg.sh
+
+# 单独打包 Chrome 扩展插件 ZIP（用于独立分发或上传 GitHub Release）
+./scripts/build_chrome_zip.sh
 ```
 
 > 首次使用快捷键截图翻译时，请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 `LingoMac`。

@@ -54,9 +54,10 @@ public final class FloatingPanelController {
 
         let contentView = TranslatorView(appState: appState)
         let hosting = NSHostingController(rootView: contentView)
+        hosting.sizingOptions = []
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -68,9 +69,10 @@ public final class FloatingPanelController {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.minSize = NSSize(width: 440, height: 420)
+        panel.minSize = NSSize(width: 560, height: 460)
         panel.level = appState.settings.alwaysOnTop ? .floating : .normal
         panel.contentViewController = hosting
+        panel.setContentSize(NSSize(width: 640, height: 560))
 
         positionNearActiveScreen(window: panel)
         translatorPanel = panel

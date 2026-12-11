@@ -26,6 +26,7 @@ public struct TranslatorView: View {
                 HistoryView(appState: appState)
             }
         }
+        .frame(minWidth: 580, idealWidth: 640, minHeight: 500, idealHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -42,7 +43,11 @@ public struct TranslatorView: View {
                     .font(.system(size: 16, weight: .semibold))
                 Text("LingoMac")
                     .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
 
             Picker("", selection: $appState.activeTab) {
                 ForEach(MainTab.allCases, id: \.self) { tab in
