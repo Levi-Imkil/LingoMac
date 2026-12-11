@@ -42,15 +42,30 @@ public final class AppState: ObservableObject {
     @Published public var screenshotSourceKind: String?
     @Published public var needsScreenPermission: Bool = false
 
+    // Lightweight cursor-anchored screenshot popover state (independent from main translator window)
+    @Published public var popoverSourceText: String = ""
+    @Published public var popoverTranslatedText: String = ""
+    @Published public var popoverPreviewImage: NSImage?
+    @Published public var popoverSourceKind: String = ""
+    @Published public var popoverModelLabel: String = ""
+    @Published public var popoverTargetLabel: String = "简体中文"
+    @Published public var popoverStatusHint: String?
+    @Published public var popoverErrorMessage: String?
+    @Published public var popoverIsTranslating: Bool = false
+    @Published public var isScreenshotPopoverPinned: Bool = false
+
     public var onShowTranslatorWindow: (() -> Void)?
     public var onHideTranslatorWindow: (() -> Void)?
     public var onToggleTranslatorWindow: (() -> Void)?
     public var onOpenSettingsWindow: (() -> Void)?
     public var onShowUpdateWindow: (() -> Void)?
+    public var onShowScreenshotPopover: ((NSPoint) -> Void)?
+    public var onHideScreenshotPopover: (() -> Void)?
     public var onUpdateAlwaysOnTop: ((Bool) -> Void)?
     public var onUpdateBadgeChanged: ((UpdateReleaseInfo?) -> Void)?
 
     private var currentTask: Task<Void, Never>?
+    private var popoverTask: Task<Void, Never>?
     private var updateSchedulerTask: Task<Void, Never>?
     private var updateActionTask: Task<Void, Never>?
     private var lastNotifiedVersion: String?
@@ -110,6 +125,7 @@ public final class AppState: ObservableObject {
 
     public func shutdown() {
         currentTask?.cancel()
+        popoverTask?.cancel()
         updateSchedulerTask?.cancel()
         updateActionTask?.cancel()
         hotkeyManager.unregisterAll()
@@ -264,6 +280,31 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public func cancelPopoverTranslation() {
+        popoverTask?.cancel()
+        popoverTask = nil
+        popoverIsTranslating = false
+    }
+
+    public func closeScreenshotPopover() {
+        cancelPopoverTranslation()
+        isScreenshotPopoverPinned = false
+        onHideScreenshotPopover?()
+    }
+
+    public func openScreenshotResultInMainWindow() {
+        activeTab = .translate
+        sourceText = popoverSourceText
+        translatedText = popoverTranslatedText
+        screenshotPreview = popoverPreviewImage
+        screenshotSourceKind = popoverSourceKind
+        effectiveTargetLabel = popoverTargetLabel
+        activeModelLabel = popoverModelLabel
+        errorMessage = popoverErrorMessage
+        onHideScreenshotPopover?()
+        onShowTranslatorWindow?()
+    }
+
     public func triggerScreenshotTranslation() {
         guard !isCapturing else { return }
 
@@ -271,16 +312,22 @@ public final class AppState: ObservableObject {
         // `CGPreflightScreenCaptureAccess()`, which can return stale `false` for ad-hoc
         // rebuilt apps or before relaunch even when Screen Recording is already enabled.
         needsScreenPermission = false
-        cancelTranslation()
+        cancelPopoverTranslation()
         isCapturing = true
-        errorMessage = nil
-        statusHint = nil
-        onHideTranslatorWindow?()
+        popoverErrorMessage = nil
+        popoverStatusHint = nil
+        popoverSourceText = ""
+        popoverTranslatedText = ""
+        popoverPreviewImage = nil
+        isScreenshotPopoverPinned = false
+        onHideScreenshotPopover?()
 
-        currentTask = Task { [weak self] in
+        popoverTask = Task { [weak self] in
             guard let self else { return }
-            // Brief yield so our floating window finishes hiding before crosshair appears
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            // Brief yield so any previous popover finishes hiding before crosshair appears
+            try? await Task.sleep(nanoseconds: 100_000_000)
+
+            var anchorPoint = NSEvent.mouseLocation
 
             do {
                 let captureMaxDim = self.settings.screenshotMode == .ocrThenLLM
@@ -290,18 +337,21 @@ public final class AppState: ObservableObject {
                     maxDimension: captureMaxDim
                 )
 
+                // Capture cursor location right when the user finishes dragging the selection box
+                anchorPoint = NSEvent.mouseLocation
                 self.isCapturing = false
-                self.activeTab = .translate
-                self.screenshotPreview = captured.makePreviewNSImage()
-                self.translatedText = ""
-                self.fromCache = false
-                self.onShowTranslatorWindow?()
+                self.popoverPreviewImage = captured.makePreviewNSImage()
+                self.popoverTranslatedText = ""
+                self.popoverTargetLabel = self.settings.defaultTargetLanguage.displayName
 
                 switch self.settings.screenshotMode {
                 case .visionDirect:
-                    self.screenshotSourceKind = "多模态识图直译"
-                    self.sourceText = ""
-                    self.isTranslating = true
+                    self.popoverSourceKind = "多模态识图"
+                    self.popoverSourceText = ""
+                    self.popoverStatusHint = "正在识图翻译..."
+                    self.popoverIsTranslating = true
+                    self.onShowScreenshotPopover?(anchorPoint)
+
                     let jpegData = try captured.encodeJPEG(maxDimension: self.settings.screenshotMaxDimension)
                     let stream = self.engine.streamTranslateImage(
                         imageData: jpegData,
@@ -309,25 +359,27 @@ public final class AppState: ObservableObject {
                         requestedTarget: self.requestedTarget
                     )
                     for try await chunk in stream {
-                        self.translatedText = chunk.accumulated
-                        self.effectiveTargetLabel = chunk.effectiveTargetLang.displayName
-                        self.activeModelLabel = chunk.modelName
+                        self.popoverTranslatedText = chunk.accumulated
+                        self.popoverTargetLabel = chunk.effectiveTargetLang.displayName
+                        self.popoverModelLabel = chunk.modelName
                     }
-                    self.isTranslating = false
+                    self.popoverStatusHint = nil
+                    self.popoverIsTranslating = false
                     self.history = self.settingsStore.history
 
                 case .ocrThenLLM:
-                    self.screenshotSourceKind = "Apple Vision OCR (\(self.settings.ocrLanguagePreset.displayName))"
-                    self.statusHint = "正在使用系统 OCR 极速提取文字..."
-                    self.isTranslating = true
+                    self.popoverSourceKind = "OCR 翻译"
+                    self.popoverStatusHint = "正在提取文字..."
+                    self.popoverIsTranslating = true
+                    self.onShowScreenshotPopover?(anchorPoint)
 
                     let ocrResult = try await self.ocrService.recognizeText(
                         from: captured.cgImage,
                         preset: self.settings.ocrLanguagePreset,
                         usesLanguageCorrection: self.settings.ocrUseLanguageCorrection
                     )
-                    self.sourceText = ocrResult.text
-                    self.statusHint = "OCR 完成 (\(ocrResult.elapsedMs)ms)，正在调用大模型翻译..."
+                    self.popoverSourceText = ocrResult.text
+                    self.popoverStatusHint = "OCR \(ocrResult.elapsedMs)ms"
 
                     let stream = self.engine.streamTranslateText(
                         ocrResult.text,
@@ -335,47 +387,44 @@ public final class AppState: ObservableObject {
                         recordKind: .screenshotOCR
                     )
                     for try await chunk in stream {
-                        self.translatedText = chunk.accumulated
-                        self.detectedLangLabel = chunk.detectedSourceLang?.displayName ?? "自动"
-                        self.effectiveTargetLabel = chunk.effectiveTargetLang.displayName
-                        self.activeModelLabel = chunk.modelName
-                        self.fromCache = chunk.fromCache
+                        self.popoverTranslatedText = chunk.accumulated
+                        self.popoverTargetLabel = chunk.effectiveTargetLang.displayName
+                        self.popoverModelLabel = chunk.modelName
                     }
-                    self.statusHint = "OCR 耗时 \(ocrResult.elapsedMs)ms"
-                    self.isTranslating = false
+                    self.popoverIsTranslating = false
                     self.history = self.settingsStore.history
                 }
             } catch let capErr as ScreenCaptureError {
                 self.isCapturing = false
-                self.isTranslating = false
+                self.popoverIsTranslating = false
                 if case .cancelled = capErr {
                     return
                 }
                 if case .permissionDenied = capErr {
                     self.needsScreenPermission = true
                 }
-                self.onShowTranslatorWindow?()
-                self.errorMessage = capErr.localizedDescription
+                self.popoverErrorMessage = capErr.localizedDescription
+                self.onShowScreenshotPopover?(anchorPoint)
             } catch let ocrErr as VisionOCRError {
                 self.isCapturing = false
-                self.isTranslating = false
-                self.statusHint = nil
-                self.onShowTranslatorWindow?()
+                self.popoverIsTranslating = false
+                self.popoverStatusHint = nil
                 if case .noTextDetected = ocrErr, !self.captureService.hasScreenRecordingPermission() {
                     self.needsScreenPermission = true
-                    self.errorMessage = "截图中未识别到文字，且检测到「屏幕录制」权限记录可能因覆盖安装新版而失效（系统只会截到桌面壁纸）。请在「系统设置 → 隐私与安全性 → 屏幕录制」中选中 LingoMac 点左下角「-」移除，再点「+」重新添加并重启 LingoMac。"
+                    self.popoverErrorMessage = "截图中未识别到文字，且检测到「屏幕录制」权限记录可能因更新而失效（系统只会截到桌面壁纸）。请在「系统设置 → 隐私与安全性 → 屏幕录制」中选中 LingoMac 点左下角「-」移除，再点「+」重新添加并重启。"
                 } else {
-                    self.errorMessage = ocrErr.localizedDescription
+                    self.popoverErrorMessage = ocrErr.localizedDescription
                 }
+                self.onShowScreenshotPopover?(anchorPoint)
             } catch let err as LLMError where err == .cancelled {
                 self.isCapturing = false
-                self.isTranslating = false
+                self.popoverIsTranslating = false
             } catch {
                 self.isCapturing = false
-                self.isTranslating = false
-                self.statusHint = nil
-                self.onShowTranslatorWindow?()
-                self.errorMessage = error.localizedDescription
+                self.popoverIsTranslating = false
+                self.popoverStatusHint = nil
+                self.popoverErrorMessage = error.localizedDescription
+                self.onShowScreenshotPopover?(anchorPoint)
             }
         }
     }
@@ -541,7 +590,7 @@ public final class AppState: ObservableObject {
                     }
                 }
                 self.updateState = .downloaded(info, localURL: localURL)
-                self.openDownloadedDMG(localURL)
+                self.onShowUpdateWindow?()
             } catch let err as UpdateError where err == .cancelled {
                 self.updateState = .available(info)
             } catch {
@@ -563,6 +612,27 @@ public final class AppState: ObservableObject {
 
     public func openDownloadedDMG(_ url: URL) {
         NSWorkspace.shared.open(url)
+    }
+
+    /// Opens the DMG in Finder and immediately terminates the running app so manual drag-and-drop
+    /// into /Applications never fails with "LingoMac is currently open".
+    public func openDownloadedDMGAndQuit(_ url: URL) {
+        NSWorkspace.shared.open(url)
+        Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Installs the downloaded DMG silently in the background (waiting for this process to quit),
+    /// replaces /Applications/LingoMac.app, unmounts the DMG, and relaunches the new version.
+    public func installDownloadedDMG(_ url: URL) {
+        do {
+            try UpdateInstaller.launchDMGInstallerAndRelaunch(dmgURL: url)
+            NSApp.terminate(nil)
+        } catch {
+            updateState = .failed(error.localizedDescription)
+        }
     }
 
     public func revealInFinder(_ url: URL) {

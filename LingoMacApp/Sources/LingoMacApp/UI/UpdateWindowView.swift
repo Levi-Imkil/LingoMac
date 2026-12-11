@@ -144,19 +144,19 @@ public struct UpdateWindowView: View {
                     }
                 }
             } else if let localURL = downloadedURL {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
-                    Text("已下载至：\(localURL.lastPathComponent)")
+                    Text("已下载：\(localURL.lastPathComponent)")
                         .font(.system(size: 12))
                         .lineLimit(1)
                     Spacer()
-                    Button("在访达中显示") {
-                        appState.revealInFinder(localURL)
+                    Button("打开 DMG 并退出") {
+                        appState.openDownloadedDMGAndQuit(localURL)
                     }
                     .buttonStyle(.bordered)
-                    Button("立即打开 DMG 安装") {
-                        appState.openDownloadedDMG(localURL)
+                    Button("一键安装并重启") {
+                        appState.installDownloadedDMG(localURL)
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -179,7 +179,7 @@ public struct UpdateWindowView: View {
                             appState.downloadUpdate(info)
                         } label: {
                             let sizeHint = asset.sizeBytes > 0 ? " (\(formatBytes(asset.sizeBytes)))" : ""
-                            Label("下载 DMG 并打开\(sizeHint)", systemImage: "arrow.down.circle.fill")
+                            Label("下载更新包\(sizeHint)", systemImage: "arrow.down.circle.fill")
                         }
                         .buttonStyle(.borderedProminent)
                     }

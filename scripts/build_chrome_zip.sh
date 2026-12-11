@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$ROOT_DIR/build"
-VERSION="${1:-1.0.3}"
+VERSION="${1:-1.0.4}"
 ZIP_NAME="LingoMac-ChromeExtension-${VERSION}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 STAGE_DIR="$OUT_DIR/chrome_ext_staging"

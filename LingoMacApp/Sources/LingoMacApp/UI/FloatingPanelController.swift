@@ -1,11 +1,18 @@
 import AppKit
 import SwiftUI
 
+private final class KeyablePopoverPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 public final class FloatingPanelController {
     private var translatorPanel: NSPanel?
     private var settingsWindow: NSWindow?
     private var updateWindow: NSWindow?
+    private var screenshotPopoverPanel: NSPanel?
+    private var outsideClickMonitor: Any?
     private let appState: AppState
 
     public init(appState: AppState) {
@@ -14,7 +21,7 @@ public final class FloatingPanelController {
 
     public func showTranslator() {
         let panel = ensureTranslatorPanel()
-        panel.level = appState.settings.alwaysOnTop ? .floating : .normal
+        applyAlwaysOnTop(appState.settings.alwaysOnTop, to: panel)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
@@ -32,7 +39,8 @@ public final class FloatingPanelController {
     }
 
     public func setAlwaysOnTop(_ enabled: Bool) {
-        translatorPanel?.level = enabled ? .floating : .normal
+        guard let panel = translatorPanel else { return }
+        applyAlwaysOnTop(enabled, to: panel)
     }
 
     public func showSettings() {
@@ -45,6 +53,31 @@ public final class FloatingPanelController {
         let window = ensureUpdateWindow()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    public func showScreenshotPopover(near cursorPoint: NSPoint) {
+        let panel = ensureScreenshotPopoverPanel()
+        positionPopover(panel, near: cursorPoint)
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        installOutsideClickMonitor()
+    }
+
+    public func hideScreenshotPopover() {
+        removeOutsideClickMonitor()
+        screenshotPopoverPanel?.orderOut(nil)
+    }
+
+    private func applyAlwaysOnTop(_ enabled: Bool, to panel: NSPanel) {
+        if enabled {
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        } else {
+            panel.isFloatingPanel = false
+            panel.level = .normal
+            panel.collectionBehavior = [.moveToActiveSpace]
+        }
     }
 
     private func ensureTranslatorPanel() -> NSPanel {
@@ -66,17 +99,96 @@ public final class FloatingPanelController {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
-        panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.minSize = NSSize(width: 560, height: 460)
-        panel.level = appState.settings.alwaysOnTop ? .floating : .normal
+        applyAlwaysOnTop(appState.settings.alwaysOnTop, to: panel)
         panel.contentViewController = hosting
         panel.setContentSize(NSSize(width: 640, height: 560))
 
         positionNearActiveScreen(window: panel)
         translatorPanel = panel
         return panel
+    }
+
+    private func ensureScreenshotPopoverPanel() -> NSPanel {
+        if let existing = screenshotPopoverPanel {
+            return existing
+        }
+
+        let hosting = NSHostingController(rootView: ScreenshotPopoverView(appState: appState))
+        hosting.sizingOptions = [.preferredContentSize]
+
+        let panel = KeyablePopoverPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 410, height: 320),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentViewController = hosting
+
+        screenshotPopoverPanel = panel
+        return panel
+    }
+
+    private func positionPopover(_ panel: NSPanel, near point: NSPoint) {
+        panel.layoutIfNeeded()
+        let size = panel.frame.size
+        let width = max(410, size.width)
+        let height = max(280, min(460, size.height))
+        panel.setContentSize(NSSize(width: width, height: height))
+
+        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else {
+            panel.setFrameOrigin(NSPoint(x: point.x + 12, y: point.y - height - 12))
+            return
+        }
+
+        let margin: CGFloat = 12
+        var x = point.x + 14
+        var y = point.y - height - 14
+
+        if x + width > visible.maxX - margin {
+            x = point.x - width - 14
+        }
+        x = max(visible.minX + margin, min(x, visible.maxX - width - margin))
+
+        if y < visible.minY + margin {
+            y = point.y + 14
+        }
+        y = max(visible.minY + margin, min(y, visible.maxY - height - margin))
+
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func installOutsideClickMonitor() {
+        removeOutsideClickMonitor()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let panel = self.screenshotPopoverPanel,
+                      panel.isVisible,
+                      !self.appState.isScreenshotPopoverPinned else { return }
+                let clickLoc = NSEvent.mouseLocation
+                if !panel.frame.contains(clickLoc) {
+                    self.appState.closeScreenshotPopover()
+                }
+            }
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
     }
 
     private func ensureSettingsWindow() -> NSWindow {

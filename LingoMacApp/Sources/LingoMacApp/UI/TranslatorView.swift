@@ -312,7 +312,7 @@ public struct TranslatorView: View {
                 .foregroundStyle(.secondary)
 
             Picker("目标语言", selection: $appState.requestedTarget) {
-                Text("自动（默认译为\(appState.settings.defaultTargetLanguage.displayName)）")
+                Text("自动")
                     .tag(TargetLanguage.auto)
                 Divider()
                 ForEach(TargetLanguage.selectableTargets) { lang in
@@ -320,7 +320,7 @@ public struct TranslatorView: View {
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 230)
+            .frame(maxWidth: 130)
 
             Spacer()
         }
@@ -418,8 +418,8 @@ public struct TranslatorView: View {
                 Text("新版本 \(release.tagName) 已下载完成")
                     .font(.system(size: 11.5, weight: .medium))
                 Spacer()
-                Button("打开 DMG 安装") {
-                    appState.openDownloadedDMG(localURL)
+                Button("一键安装并重启") {
+                    appState.installDownloadedDMG(localURL)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.mini)

@@ -76,7 +76,8 @@ struct LingoMacSelfTestRunner {
             ("PromptBuilder strips code fences from batch JSON", testBatchParsing),
             ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge),
             ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService),
-            ("SettingsStore ISO-8601 persistence round-trip and backup safety", testSettingsStoreRoundTripAndBackup)
+            ("SettingsStore ISO-8601 persistence round-trip and backup safety", testSettingsStoreRoundTripAndBackup),
+            ("UpdateInstaller target resolution and DMG validation", testUpdateInstaller)
         ]
 
         var passed = 0
@@ -629,5 +630,28 @@ struct LingoMacSelfTestRunner {
         _ = SettingsStore(directory: tempDir, secrets: secrets)
         let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         try assertTrue(files.contains(where: { $0.hasPrefix("settings.backup-") && $0.hasSuffix(".json") }))
+    }
+
+    static func testUpdateInstaller() throws {
+        let appInApplications = URL(fileURLWithPath: "/Applications/LingoMac.app")
+        try assertEqual(
+            UpdateInstaller.resolveTargetAppURL(currentBundleURL: appInApplications).path,
+            "/Applications/LingoMac.app"
+        )
+
+        let devBuildApp = URL(fileURLWithPath: "/tmp/build/LingoMac.app")
+        try assertEqual(
+            UpdateInstaller.resolveTargetAppURL(currentBundleURL: devBuildApp).path,
+            "/Applications/LingoMac.app"
+        )
+
+        // Rejects non-existent or non-.dmg path
+        var threwInvalid = false
+        do {
+            try UpdateInstaller.launchDMGInstallerAndRelaunch(dmgURL: URL(fileURLWithPath: "/tmp/nonexistent.dmg"))
+        } catch is UpdateInstallError {
+            threwInvalid = true
+        }
+        try assertTrue(threwInvalid)
     }
 }

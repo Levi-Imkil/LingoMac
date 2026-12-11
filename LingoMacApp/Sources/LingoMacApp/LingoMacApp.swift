@@ -28,6 +28,12 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         appState.onShowUpdateWindow = { [weak self] in
             self?.windowController.showUpdateWindow()
         }
+        appState.onShowScreenshotPopover = { [weak self] cursorPoint in
+            self?.windowController.showScreenshotPopover(near: cursorPoint)
+        }
+        appState.onHideScreenshotPopover = { [weak self] in
+            self?.windowController.hideScreenshotPopover()
+        }
         appState.onUpdateAlwaysOnTop = { [weak self] enabled in
             self?.windowController.setAlwaysOnTop(enabled)
         }
