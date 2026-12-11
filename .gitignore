@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift Package Manager & Xcode
+LingoMacApp/.build/
+LingoMacApp/.swiftpm/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Build & Packaging Outputs
+build/
+*.app
+*.dmg
+*.pkg
+*.icns
+
+# Local secrets & environment
+.env
+.env.*
+.secret_*
+settings.json
+history.json
+
+# Editors & logs
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log

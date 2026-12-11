@@ -1,0 +1,506 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import LingoMacCore
+
+struct AssertionFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+func assertEqual<T: Equatable>(_ actual: T, _ expected: T, _ msg: String = "", line: Int = #line) throws {
+    guard actual == expected else {
+        throw AssertionFailure(description: "Line \(line): expected \(expected), got \(actual). \(msg)")
+    }
+}
+
+func assertTrue(_ cond: Bool, _ msg: String = "", line: Int = #line) throws {
+    guard cond else {
+        throw AssertionFailure(description: "Line \(line): condition failed. \(msg)")
+    }
+}
+
+func unwrap<T>(_ value: T?, _ msg: String = "", line: Int = #line) throws -> T {
+    guard let value else {
+        throw AssertionFailure(description: "Line \(line): unexpected nil. \(msg)")
+    }
+    return value
+}
+
+final class MockLLMProvider: LLMProvider, @unchecked Sendable {
+    var translateHandler: (@Sendable (LLMTextRequest, ProviderProfile) -> String)?
+
+    func translateText(_ request: LLMTextRequest, profile: ProviderProfile, apiKey: String) async throws -> String {
+        if profile.requiresAPIKey && apiKey.isEmpty {
+            throw LLMError.missingAPIKey(profile.name)
+        }
+        return translateHandler?(request, profile) ?? "模拟译文"
+    }
+
+    func streamTranslateText(_ request: LLMTextRequest, profile: ProviderProfile, apiKey: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            if profile.requiresAPIKey && apiKey.isEmpty {
+                continuation.finish(throwing: LLMError.missingAPIKey(profile.name))
+                return
+            }
+            let out = translateHandler?(request, profile) ?? "模拟流式译文"
+            continuation.yield(out)
+            continuation.finish()
+        }
+    }
+
+    func streamTranslateImage(_ request: LLMVisionRequest, profile: ProviderProfile, apiKey: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield("截图")
+            continuation.yield("译文")
+            continuation.finish()
+        }
+    }
+
+    func testConnection(profile: ProviderProfile, apiKey: String) async throws -> String {
+        "你好"
+    }
+}
+
+@main
+struct LingoMacSelfTestRunner {
+    static func main() async {
+        let tests: [(String, @Sendable () async throws -> Void)] = [
+            ("SSE parser handles events and comments", testSSEParser),
+            ("SSEByteParser parses multi-event Volcengine reasoning+content stream", testSSEByteParserStream),
+            ("OpenAI payload and delta parsing", testOpenAIPayloadAndDelta),
+            ("Tailscale and Ollama URL normalization & proxy bypass", testTailscaleAndOllamaRouting),
+            ("Thinking toggle per-vendor payloads & legacy settings decode", testThinkingToggleAndBackwardCompat),
+            ("Optimized Apple Vision OCR direct CGImage recognition & speed", testOptimizedVisionOCR),
+            ("Anthropic and Gemini payloads and parsing", testAnthropicAndGemini),
+            ("Default target language resolves to Simplified Chinese", testDefaultTargetLanguage),
+            ("PromptBuilder strips code fences from batch JSON", testBatchParsing),
+            ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge)
+        ]
+
+        var passed = 0
+        var failed = 0
+
+        for (name, body) in tests {
+            do {
+                try await body()
+                print("✔ \(name)")
+                passed += 1
+            } catch {
+                print("✗ \(name): \(error)")
+                failed += 1
+            }
+        }
+
+        print("\nSummary: \(passed) passed, \(failed) failed")
+        if failed > 0 {
+            exit(1)
+        }
+    }
+
+    static func testSSEParser() throws {
+        var parser = SSEParser()
+        try assertTrue(parser.feedLine(": keepalive") == nil)
+        try assertTrue(parser.feedLine("event: content_block_delta") == nil)
+        try assertTrue(parser.feedLine("data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"你好\"}}") == nil)
+        let evt = try unwrap(parser.feedLine(""))
+        try assertEqual(evt.event, "content_block_delta")
+        try assertEqual(evt.data, "{\"type\":\"content_block_delta\",\"delta\":{\"text\":\"你好\"}}")
+    }
+
+    static func testSSEByteParserStream() throws {
+        let rawSSE = """
+        data: {"choices":[{"delta":{"content":"","reasoning_content":"Thinking..."}}]}
+
+        data: {"choices":[{"delta":{"content":"你好","reasoning_content":""}}]}
+
+        data: {"choices":[{"delta":{"content":"世界","reasoning_content":""}}]}
+
+        data: [DONE]
+
+        """
+        var byteParser = SSEByteParser()
+        var collected = ""
+        for byte in rawSSE.utf8 {
+            if let event = byteParser.feed(byte) {
+                if event.data == "[DONE]" { break }
+                for delta in OpenAIProvider.parseStreamDeltas(from: event.data) {
+                    collected += delta
+                }
+            }
+        }
+        try assertEqual(collected, "你好世界")
+    }
+
+    static func testOpenAIPayloadAndDelta() throws {
+        let profile = ProviderPreset.openAI.makeProfile()
+        let url = try OpenAIProvider.chatCompletionsURL(for: profile)
+        try assertEqual(url.absoluteString, "https://api.openai.com/v1/chat/completions")
+
+        let textPayload = try OpenAIProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hello"),
+            profile: profile,
+            stream: true
+        )
+        let textJSON = try unwrap(try JSONSerialization.jsonObject(with: textPayload) as? [String: Any])
+        try assertEqual(textJSON["model"] as? String, "gpt-4o-mini")
+        try assertEqual(textJSON["stream"] as? Bool, true)
+
+        let visionPayload = try OpenAIProvider.buildVisionPayload(
+            request: LLMVisionRequest(systemPrompt: "sys", userPrompt: "translate", imageData: Data([0xFF, 0xD8])),
+            profile: profile,
+            stream: true
+        )
+        let visionStr = String(data: visionPayload, encoding: .utf8) ?? ""
+        try assertTrue(visionStr.contains("data:image/jpeg;base64,/9g="))
+
+        let delta = OpenAIProvider.parseStreamDelta(
+            from: "{\"choices\":[{\"delta\":{\"content\":\"世界\"}}]}"
+        )
+        try assertEqual(delta, "世界")
+        try assertTrue(OpenAIProvider.parseStreamDelta(from: "[DONE]") == nil)
+    }
+
+    static func testTailscaleAndOllamaRouting() throws {
+        // 1. Bare Tailscale IP:port without scheme or /v1
+        let p1 = ProviderProfile(
+            name: "Ollama TS",
+            providerType: .openAICompatible,
+            baseURL: "100.88.12.34:11434",
+            model: "qwen2.5:7b",
+            requiresAPIKey: false
+        )
+        let u1 = try OpenAIProvider.chatCompletionsURL(for: p1)
+        try assertEqual(u1.absoluteString, "http://100.88.12.34:11434/v1/chat/completions")
+        try assertTrue(NetworkRoutingHelper.shouldBypassProxy(for: u1))
+
+        // 2. MagicDNS *.ts.net with http:// and no /v1
+        let p2 = ProviderProfile(
+            name: "Ollama MagicDNS",
+            providerType: .openAICompatible,
+            baseURL: "http://gpu-server.tail1234.ts.net:11434",
+            model: "qwen2.5:7b",
+            requiresAPIKey: false
+        )
+        let u2 = try OpenAIProvider.chatCompletionsURL(for: p2)
+        try assertEqual(u2.absoluteString, "http://gpu-server.tail1234.ts.net:11434/v1/chat/completions")
+        try assertTrue(NetworkRoutingHelper.shouldBypassProxy(for: u2))
+
+        // 3. Public cloud API should NOT bypass system proxy
+        let p3 = ProviderPreset.openAI.makeProfile()
+        let u3 = try OpenAIProvider.chatCompletionsURL(for: p3)
+        try assertTrue(!NetworkRoutingHelper.shouldBypassProxy(for: u3))
+
+        // 4. Volcengine Ark custom path preserved
+        let p4 = ProviderProfile(
+            name: "Volc",
+            providerType: .openAICompatible,
+            baseURL: "https://ark.cn-beijing.volces.com/api/plan/v3",
+            model: "deepseek-v4.1-flash-economy"
+        )
+        let u4 = try OpenAIProvider.chatCompletionsURL(for: p4)
+        try assertEqual(u4.absoluteString, "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions")
+        try assertTrue(!NetworkRoutingHelper.shouldBypassProxy(for: u4))
+    }
+
+    static func testThinkingToggleAndBackwardCompat() throws {
+        // 1. Volcengine Ark thinking disabled vs enabled
+        var volc = ProviderPreset.volcengineArk.makeProfile()
+        volc.enableThinking = false
+        let volcOffData = try OpenAIProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hi"),
+            profile: volc,
+            stream: true
+        )
+        let volcOff = try unwrap(try JSONSerialization.jsonObject(with: volcOffData) as? [String: Any])
+        let thinkingOff = try unwrap(volcOff["thinking"] as? [String: String])
+        try assertEqual(thinkingOff["type"], "disabled")
+
+        volc.enableThinking = true
+        let volcOnData = try OpenAIProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hi"),
+            profile: volc,
+            stream: true
+        )
+        let volcOn = try unwrap(try JSONSerialization.jsonObject(with: volcOnData) as? [String: Any])
+        let thinkingOn = try unwrap(volcOn["thinking"] as? [String: String])
+        try assertEqual(thinkingOn["type"], "enabled")
+
+        // 2. Tailscale Ollama thinking disabled (RFC 6598 documentation example IP)
+        let ollamaTS = ProviderProfile(
+            name: "Ollama TS",
+            providerType: .openAICompatible,
+            baseURL: "http://100.64.0.42:11434/v1",
+            model: "qwen3.5:9b",
+            requiresAPIKey: false,
+            enableThinking: false
+        )
+        let ollamaData = try OpenAIProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hi"),
+            profile: ollamaTS,
+            stream: false
+        )
+        let ollamaJSON = try unwrap(try JSONSerialization.jsonObject(with: ollamaData) as? [String: Any])
+        try assertEqual(ollamaJSON["think"] as? Bool, false)
+
+        // 3. Standard OpenAI payload does NOT include non-standard thinking keys
+        let openAI = ProviderPreset.openAI.makeProfile()
+        let openAIData = try OpenAIProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hi"),
+            profile: openAI,
+            stream: false
+        )
+        let openAIJSON = try unwrap(try JSONSerialization.jsonObject(with: openAIData) as? [String: Any])
+        try assertTrue(openAIJSON["thinking"] == nil && openAIJSON["think"] == nil)
+
+        // 4. Gemini 2.5 thinkingBudget = 0 when disabled
+        let gemini = ProviderPreset.gemini.makeProfile()
+        let geminiData = try GeminiProvider.buildTextPayload(
+            request: LLMTextRequest(systemPrompt: "sys", userPrompt: "hi"),
+            profile: gemini
+        )
+        let geminiJSON = try unwrap(try JSONSerialization.jsonObject(with: geminiData) as? [String: Any])
+        let genCfg = try unwrap(geminiJSON["generationConfig"] as? [String: Any])
+        let thinkCfg = try unwrap(genCfg["thinkingConfig"] as? [String: Any])
+        try assertEqual(thinkCfg["thinkingBudget"] as? Int, 0)
+
+        // 5. Legacy ProviderProfile JSON without enableThinking decodes cleanly
+        let legacyJSON = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"Old","providerType":"openai_compatible","baseURL":"https://api.openai.com/v1","model":"gpt-4o-mini"}
+        """
+        let decoded = try JSONDecoder().decode(ProviderProfile.self, from: Data(legacyJSON.utf8))
+        try assertEqual(decoded.enableThinking, false)
+        try assertEqual(decoded.supportsVision, true)
+    }
+
+    static func testOptimizedVisionOCR() async throws {
+        // Render a crisp synthetic English + Chinese image to benchmark real Apple Vision OCR
+        let width = 800
+        let height = 220
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.lockFocus()
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 36, weight: .medium),
+            .foregroundColor: NSColor.black
+        ]
+        NSString(string: "Hello LingoMac Fast OCR").draw(at: NSPoint(x: 40, y: 120), withAttributes: attrs)
+        NSString(string: "Apple Vision 极速文字识别测试").draw(at: NSPoint(x: 40, y: 55), withAttributes: attrs)
+        image.unlockFocus()
+
+        let cgImage = try unwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let ocr = VisionOCRService()
+        // First run warms Vision, second run measures steady-state warmed performance
+        let cold = try await ocr.recognizeText(from: cgImage, preset: .englishAndChinese, usesLanguageCorrection: false)
+        let warm = try await ocr.recognizeText(from: cgImage, preset: .englishAndChinese, usesLanguageCorrection: false)
+        print("   [OCR Benchmark] en_zh cold: \(cold.elapsedMs)ms, warmed: \(warm.elapsedMs)ms -> \(warm.text.replacingOccurrences(of: "\n", with: " | "))")
+        try assertTrue(warm.text.contains("Hello") && warm.text.contains("OCR"))
+        try assertTrue(warm.text.contains("极速文字识别"))
+    }
+
+    static func testAnthropicAndGemini() throws {
+        let claude = ProviderPreset.claude.makeProfile()
+        let claudeURL = try AnthropicProvider.messagesURL(for: claude)
+        try assertEqual(claudeURL.absoluteString, "https://api.anthropic.com/v1/messages")
+
+        let claudeVision = try AnthropicProvider.buildVisionPayload(
+            request: LLMVisionRequest(systemPrompt: "sys", userPrompt: "img", imageData: Data([1, 2, 3])),
+            profile: claude,
+            stream: true
+        )
+        let claudeStr = String(data: claudeVision, encoding: .utf8) ?? ""
+        try assertTrue(claudeStr.contains("\"type\":\"base64\""))
+        try assertEqual(
+            AnthropicProvider.parseStreamDelta(from: "{\"type\":\"content_block_delta\",\"delta\":{\"text\":\"测试\"}}"),
+            "测试"
+        )
+
+        let gemini = ProviderPreset.gemini.makeProfile()
+        let geminiURL = try GeminiProvider.endpointURL(for: gemini, stream: true)
+        try assertEqual(
+            geminiURL.absoluteString,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        )
+        let geminiDelta = GeminiProvider.parseResponseText(
+            from: "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"你好世界\"}]}}]}"
+        )
+        try assertEqual(geminiDelta, "你好世界")
+    }
+
+    static func testDefaultTargetLanguage() throws {
+        let detector = LanguageDetector()
+
+        let enResolved = detector.resolveTargetLanguage(
+            for: "Swift is a powerful programming language.",
+            requestedTarget: .auto,
+            defaultTarget: .zhHans,
+            autoChineseToEnglish: true
+        )
+        try assertEqual(enResolved.detected, .en)
+        try assertEqual(enResolved.effectiveTarget, .zhHans)
+
+        let jaResolved = detector.resolveTargetLanguage(
+            for: "こんにちは、今日はいい天気ですね。",
+            requestedTarget: .auto,
+            defaultTarget: .zhHans,
+            autoChineseToEnglish: true
+        )
+        try assertEqual(jaResolved.detected, .ja)
+        try assertEqual(jaResolved.effectiveTarget, .zhHans)
+
+        let zhResolved = detector.resolveTargetLanguage(
+            for: "今天天气非常好，适合去散步。",
+            requestedTarget: .auto,
+            defaultTarget: .zhHans,
+            autoChineseToEnglish: true
+        )
+        try assertEqual(zhResolved.effectiveTarget, .en)
+    }
+
+    static func testBatchParsing() throws {
+        let items = [
+            BatchTranslationItem(id: "1", text: "Hello"),
+            BatchTranslationItem(id: "2", text: "World")
+        ]
+        let raw = """
+        ```json
+        {"translations": [{"id": "1", "translation": "你好"}, {"id": "2", "translation": "世界"}]}
+        ```
+        """
+        let parsed = try unwrap(PromptBuilder.parseBatchResponse(raw: raw, expectedItems: items))
+        try assertEqual(parsed["1"], "你好")
+        try assertEqual(parsed["2"], "世界")
+    }
+
+    static func testEngineAndBridge() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lingomac_test_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let secrets = InMemorySecretStore()
+        let store = SettingsStore(directory: tempDir, secrets: secrets)
+        let profile = try unwrap(store.settings.activeProfile)
+        try store.setAPIKey("sk-test-key", for: profile.id)
+        store.updateSettings { $0.bridgeToken = "lm_secret_token_123" }
+
+        let mock = MockLLMProvider()
+        mock.translateHandler = { req, _ in
+            if req.userPrompt.contains("\"id\"") {
+                return "{\"translations\":[{\"id\":\"p1\",\"translation\":\"第一段\"},{\"id\":\"p2\",\"translation\":\"第二段\"}]}"
+            }
+            return "翻译结果：你好"
+        }
+
+        let engine = TranslationEngine(
+            settingsStore: store,
+            providerResolver: { _ in mock }
+        )
+
+        let first = try await engine.translateText("Hello world", requestedTarget: .auto)
+        try assertEqual(first.translatedText, "翻译结果：你好")
+        try assertEqual(first.effectiveTargetLang, .zhHans)
+        try assertTrue(!first.fromCache)
+
+        let second = try await engine.translateText("Hello world", requestedTarget: .auto)
+        try assertTrue(second.fromCache)
+
+        let router = BridgeRouter(engine: engine)
+
+        let forbidden = await router.handle(
+            BridgeHTTPRequest(
+                method: "POST",
+                path: "/v1/translate",
+                headers: [
+                    "Host": "127.0.0.1:24680",
+                    "Origin": "https://evil.example.com",
+                    "Authorization": "Bearer lm_secret_token_123"
+                ],
+                body: Data("{\"text\":\"hi\"}".utf8)
+            )
+        )
+        try assertEqual(forbidden.statusCode, 403)
+
+        // Rejects DNS-rebinding Host header
+        let rebindBlocked = await router.handle(
+            BridgeHTTPRequest(
+                method: "GET",
+                path: "/v1/health",
+                headers: [
+                    "Host": "attacker.example.com:24680",
+                    "Authorization": "Bearer lm_secret_token_123"
+                ]
+            )
+        )
+        try assertEqual(rebindBlocked.statusCode, 403)
+
+        let unauthorized = await router.handle(
+            BridgeHTTPRequest(
+                method: "POST",
+                path: "/v1/translate",
+                headers: [
+                    "Origin": "chrome-extension://abcdefghijklmnop",
+                    "Authorization": "Bearer wrong_token"
+                ],
+                body: Data("{\"text\":\"hi\"}".utf8)
+            )
+        )
+        try assertEqual(unauthorized.statusCode, 401)
+
+        let health = await router.handle(
+            BridgeHTTPRequest(
+                method: "GET",
+                path: "/v1/health",
+                headers: ["Authorization": "Bearer lm_secret_token_123"]
+            )
+        )
+        try assertEqual(health.statusCode, 200)
+        let healthObj = try unwrap(try JSONSerialization.jsonObject(with: health.body) as? [String: Any])
+        try assertEqual(healthObj["authenticated"] as? Bool, true)
+        try assertEqual(healthObj["webBatchConcurrency"] as? Int, 3)
+        try assertEqual(healthObj["webBatchMaxItems"] as? Int, 4)
+        try assertEqual(healthObj["webBatchMaxChars"] as? Int, 900)
+
+        store.updateSettings {
+            $0.webBatchConcurrency = 5
+            $0.webBatchMaxItems = 2
+            $0.webBatchMaxChars = 600
+        }
+        let configResp = await router.handle(
+            BridgeHTTPRequest(
+                method: "GET",
+                path: "/v1/config",
+                headers: ["Authorization": "Bearer lm_secret_token_123"]
+            )
+        )
+        try assertEqual(configResp.statusCode, 200)
+        let configObj = try unwrap(try JSONSerialization.jsonObject(with: configResp.body) as? [String: Any])
+        try assertEqual(configObj["webBatchConcurrency"] as? Int, 5)
+        try assertEqual(configObj["webBatchMaxItems"] as? Int, 2)
+        try assertEqual(configObj["webBatchMaxChars"] as? Int, 600)
+
+        let batchReqBody = try JSONSerialization.data(withJSONObject: [
+            "targetLang": "zh-Hans",
+            "items": [
+                ["id": "p1", "text": "First paragraph"],
+                ["id": "p2", "text": "Second paragraph"]
+            ]
+        ])
+        let batchResp = await router.handle(
+            BridgeHTTPRequest(
+                method: "POST",
+                path: "/v1/translate/batch",
+                headers: [
+                    "Origin": "chrome-extension://abcdefghijklmnop",
+                    "Authorization": "Bearer lm_secret_token_123"
+                ],
+                body: batchReqBody
+            )
+        )
+        try assertEqual(batchResp.statusCode, 200)
+        let batchJSON = try unwrap(try JSONSerialization.jsonObject(with: batchResp.body) as? [String: Any])
+        let translations = try unwrap(batchJSON["translations"] as? [[String: Any]])
+        try assertEqual(translations.count, 2)
+        try assertEqual(translations[0]["translation"] as? String, "第一段")
+        try assertEqual(translations[1]["translation"] as? String, "第二段")
+    }
+}
