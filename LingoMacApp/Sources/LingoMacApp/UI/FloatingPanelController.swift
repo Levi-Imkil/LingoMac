@@ -13,6 +13,7 @@ public final class FloatingPanelController {
     private var updateWindow: NSWindow?
     private var screenshotPopoverPanel: NSPanel?
     private var outsideClickMonitor: Any?
+    private var popoverResizeObserver: NSObjectProtocol?
     private let appState: AppState
 
     public init(appState: AppState) {
@@ -127,12 +128,24 @@ public final class FloatingPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.isMovable = true
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentViewController = hosting
+
+        popoverResizeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self, weak panel] _ in
+            Task { @MainActor [weak self, weak panel] in
+                guard let self, let panel, panel.isVisible else { return }
+                self.clampPanelToVisibleScreen(panel)
+            }
+        }
 
         screenshotPopoverPanel = panel
         return panel
@@ -142,7 +155,7 @@ public final class FloatingPanelController {
         panel.layoutIfNeeded()
         let size = panel.frame.size
         let width = max(410, size.width)
-        let height = max(280, min(460, size.height))
+        let height = max(320, min(460, size.height))
         panel.setContentSize(NSSize(width: width, height: height))
 
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
@@ -166,6 +179,29 @@ public final class FloatingPanelController {
         y = max(visible.minY + margin, min(y, visible.maxY - height - margin))
 
         panel.setFrameOrigin(NSPoint(x: x, y: y))
+        clampPanelToVisibleScreen(panel)
+    }
+
+    private func clampPanelToVisibleScreen(_ panel: NSPanel) {
+        let frame = panel.frame
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        let screen = NSScreen.screens.first { NSMouseInRect(center, $0.frame, false) }
+            ?? NSScreen.screens.first { $0.frame.intersects(frame) }
+            ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return }
+
+        let margin: CGFloat = 12
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - frame.width - margin)
+        let minY = visible.minY + margin
+        let maxY = max(minY, visible.maxY - frame.height - margin)
+
+        let clampedX = min(max(frame.origin.x, minX), maxX)
+        let clampedY = min(max(frame.origin.y, minY), maxY)
+
+        if abs(clampedX - frame.origin.x) > 0.5 || abs(clampedY - frame.origin.y) > 0.5 {
+            panel.setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
+        }
     }
 
     private func installOutsideClickMonitor() {

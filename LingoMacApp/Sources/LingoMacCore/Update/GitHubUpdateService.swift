@@ -55,6 +55,32 @@ public final class GitHubUpdateService: Sendable {
         return false
     }
 
+    public static func chromeExtensionDownloadURL(
+        repository: String,
+        version: String = AppVersion.currentString
+    ) -> URL? {
+        guard let repo = try? normalizedRepository(repository) else { return nil }
+        var ver = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ver.hasPrefix("v") || ver.hasPrefix("V") {
+            ver.removeFirst()
+        }
+        guard !ver.isEmpty else { return nil }
+        return URL(string: "https://github.com/\(repo)/releases/download/v\(ver)/LingoMac-ChromeExtension-\(ver).zip")
+    }
+
+    public static func releaseTagURL(
+        repository: String,
+        version: String = AppVersion.currentString
+    ) -> URL? {
+        guard let repo = try? normalizedRepository(repository) else { return nil }
+        var ver = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ver.hasPrefix("v") || ver.hasPrefix("V") {
+            ver.removeFirst()
+        }
+        guard !ver.isEmpty else { return nil }
+        return URL(string: "https://github.com/\(repo)/releases/tag/v\(ver)")
+    }
+
     public func checkLatestVersion(
         repository: String,
         currentVersion: SemanticVersion = AppVersion.current

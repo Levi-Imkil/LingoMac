@@ -13,28 +13,32 @@ public struct ScreenshotPopoverView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Header
+            // Header (left area + spacer acts as native drag handle)
             HStack(spacing: 8) {
-                Image(systemName: "viewfinder")
-                    .foregroundStyle(.blue)
-                    .font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 6) {
+                    Image(systemName: "viewfinder")
+                        .foregroundStyle(.blue)
+                        .font(.system(size: 13, weight: .semibold))
 
-                Text(appState.popoverSourceKind.isEmpty ? "截图翻译" : appState.popoverSourceKind)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-
-                if !appState.popoverModelLabel.isEmpty {
-                    Text(appState.popoverModelLabel)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    Text(appState.popoverSourceKind.isEmpty ? "截图翻译" : appState.popoverSourceKind)
+                        .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
-                }
 
-                Spacer()
+                    if !appState.popoverModelLabel.isEmpty {
+                        Text(appState.popoverModelLabel)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+                .background(PopoverDragArea())
 
                 Button {
                     appState.isScreenshotPopoverPinned.toggle()
@@ -227,6 +231,22 @@ public struct ScreenshotPopoverView: View {
         )
         .onExitCommand {
             appState.closeScreenshotPopover()
+        }
+    }
+}
+
+private struct PopoverDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        DragHostingView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragHostingView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
         }
     }
 }

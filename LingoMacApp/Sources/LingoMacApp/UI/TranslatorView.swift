@@ -38,9 +38,7 @@ public struct TranslatorView: View {
     private var headerBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "character.bubble.fill")
-                    .foregroundStyle(.blue)
-                    .font(.system(size: 16, weight: .semibold))
+                LingoMacLogoBadge(size: 20)
                 Text("LingoMac")
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$OUT_DIR/LingoMac.app"
-VERSION="${1:-1.0.4}"
+VERSION="${1:-1.0.5}"
 DMG_NAME="LingoMac-${VERSION}.dmg"
 DMG_PATH="$OUT_DIR/$DMG_NAME"
 STAGING_DIR="$OUT_DIR/dmg_staging"

@@ -131,7 +131,7 @@ private struct ModelsSettingsTab: View {
                     Toggle("需要 API Key 鉴权", isOn: profileBinding.requiresAPIKey)
                     VStack(alignment: .leading, spacing: 2) {
                         Toggle("开启深度思考 (Thinking / Reasoning)", isOn: profileBinding.enableThinking)
-                        Text("关闭可显著提升翻译响应速度（适配火山方舟、Ollama Qwen3/3.5、通义千问、Gemini、Claude 等）")
+                        Text("关闭可显著提升翻译响应速度")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -417,6 +417,7 @@ private struct ChromeBridgeTab: View {
     @ObservedObject var appState: AppState
     @State private var portText: String = ""
     @State private var copiedToken: Bool = false
+    @State private var copiedDownloadURL: Bool = false
 
     var body: some View {
         Form {
@@ -557,10 +558,57 @@ private struct ChromeBridgeTab: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("下载同版本 Chrome 插件 (v\(AppVersion.currentString))") {
+                if let downloadURL = GitHubUpdateService.chromeExtensionDownloadURL(
+                    repository: appState.settings.updateRepository,
+                    version: AppVersion.currentString
+                ) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(downloadURL.absoluteString)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+
+                        HStack(spacing: 8) {
+                            Button {
+                                NSWorkspace.shared.open(downloadURL)
+                            } label: {
+                                Label("下载同版本插件", systemImage: "arrow.down.circle.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button(copiedDownloadURL ? "已复制" : "复制链接") {
+                                appState.copyTextToPasteboard(downloadURL.absoluteString)
+                                copiedDownloadURL = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    copiedDownloadURL = false
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if let tagURL = GitHubUpdateService.releaseTagURL(
+                                repository: appState.settings.updateRepository,
+                                version: AppVersion.currentString
+                            ) {
+                                Button("打开发布页") {
+                                    NSWorkspace.shared.open(tagURL)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             Section("如何连接 Chrome 插件") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("1. 打开 Chrome 浏览器，访问 chrome://extensions 并开启右上角「开发者模式」。")
-                    Text("2. 点击「加载已解压的扩展程序」，选择项目中的 ChromeExtension 文件夹。")
+                    Text("1. 下载上方同版本插件压缩包并解压到本地文件夹。")
+                    Text("2. 打开 Chrome 浏览器，访问 chrome://extensions，开启右上角「开发者模式」→ 点击「加载已解压的扩展程序」选择解压后的目录。")
                     Text("3. 点击浏览器右上角 LingoMac 图标，粘贴上方的配对密钥并保存即可开始沉浸式双语网页翻译与划词翻译。")
                 }
                 .font(.system(size: 12))
@@ -590,9 +638,7 @@ private struct AboutSettingsTab: View {
         Form {
             Section("关于 LingoMac") {
                 HStack(spacing: 12) {
-                    Image(systemName: "character.bubble.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.blue)
+                    LingoMacLogoBadge(size: 38)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
                             Text("LingoMac")
@@ -739,9 +785,7 @@ private struct AboutSettingsTab: View {
     private var updateStatusLine: some View {
         switch appState.updateState {
         case .idle:
-            Text("优先检测 GitHub Releases（支持直接下载 DMG 并自动打开），无 Release 时自动回退检测 Git Tags。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+            EmptyView()
         case .checking:
             Text("正在连接 GitHub API 检查最新版本...")
                 .font(.system(size: 11.5))

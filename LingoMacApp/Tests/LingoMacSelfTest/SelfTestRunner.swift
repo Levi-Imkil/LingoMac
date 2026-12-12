@@ -594,6 +594,19 @@ struct LingoMacSelfTestRunner {
         try assertEqual(legacySettings.autoCheckUpdates, true)
         try assertEqual(legacySettings.updateCheckInterval, .daily)
         try assertEqual(legacySettings.updateRepository, "Levi-Imkil/LingoMac")
+
+        // 7. Chrome extension download URL & release tag URL helpers
+        let extURL = try unwrap(
+            GitHubUpdateService.chromeExtensionDownloadURL(repository: "https://github.com/Levi-Imkil/LingoMac.git", version: "v1.0.5")
+        )
+        try assertEqual(
+            extURL.absoluteString,
+            "https://github.com/Levi-Imkil/LingoMac/releases/download/v1.0.5/LingoMac-ChromeExtension-1.0.5.zip"
+        )
+        let tagURL = try unwrap(
+            GitHubUpdateService.releaseTagURL(repository: "Levi-Imkil/LingoMac", version: "1.0.5")
+        )
+        try assertEqual(tagURL.absoluteString, "https://github.com/Levi-Imkil/LingoMac/releases/tag/v1.0.5")
     }
 
     static func testSettingsStoreRoundTripAndBackup() throws {

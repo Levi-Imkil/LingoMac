@@ -53,11 +53,8 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = NSImage(
-                systemSymbolName: "character.bubble",
-                accessibilityDescription: "LingoMac 翻译"
-            )
-            button.image?.isTemplate = true
+            button.image = LingoMacStatusIcon.makeMenuBarImage(hasUpdate: false)
+            button.toolTip = "LingoMac 翻译"
         }
 
         let menu = NSMenu()
@@ -160,21 +157,13 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         if let release {
             updateMenuItem?.title = "✨ 发现新版本 \(release.tagName)..."
             if let button = statusItem?.button {
-                button.image = NSImage(
-                    systemSymbolName: "character.bubble.fill",
-                    accessibilityDescription: "LingoMac 有可用更新"
-                )
-                button.image?.isTemplate = true
+                button.image = LingoMacStatusIcon.makeMenuBarImage(hasUpdate: true)
                 button.toolTip = "LingoMac 发现新版本 \(release.tagName)"
             }
         } else {
             updateMenuItem?.title = "检查更新..."
             if let button = statusItem?.button {
-                button.image = NSImage(
-                    systemSymbolName: "character.bubble",
-                    accessibilityDescription: "LingoMac 翻译"
-                )
-                button.image?.isTemplate = true
+                button.image = LingoMacStatusIcon.makeMenuBarImage(hasUpdate: false)
                 button.toolTip = "LingoMac 翻译"
             }
         }

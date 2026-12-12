@@ -21,47 +21,59 @@ ICONSET_DIR="$OUT_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"
 
-python3 - "$ICONSET_DIR/icon_512x512@2x.png" <<'PY'
-import sys, struct, zlib
+swift - "$ICONSET_DIR/icon_512x512@2x.png" <<'SWIFT'
+import AppKit
+import Foundation
 
-size = 1024
-path = sys.argv[1]
-raw = bytearray()
-r_rad = size * 0.22
-for y in range(size):
-    raw.append(0)
-    ny = y / size
-    for x in range(size):
-        dx = max(r_rad - x, 0, x - (size - 1 - r_rad))
-        dy = max(r_rad - y, 0, y - (size - 1 - r_rad))
-        if (dx*dx + dy*dy) > (r_rad*r_rad + 0.5):
-            raw.extend((0, 0, 0, 0))
-            continue
-        nx = x / size
-        t = (nx + ny) * 0.5
-        r = int(37 + (79 - 37) * t)
-        g = int(99 + (70 - 99) * t)
-        b = int(235 + (229 - 235) * t)
-        # Clean geometric "L" + translation bars glyph
-        is_white = (
-            (0.22 <= nx <= 0.34 and 0.22 <= ny <= 0.78) or
-            (0.22 <= nx <= 0.62 and 0.66 <= ny <= 0.78) or
-            (0.45 <= nx <= 0.78 and 0.26 <= ny <= 0.35) or
-            (0.45 <= nx <= 0.72 and 0.44 <= ny <= 0.53)
-        )
-        if is_white:
-            raw.extend((255, 255, 255, 255))
-        else:
-            raw.extend((r, g, b, 255))
+let outPath = CommandLine.arguments[1]
+let size: CGFloat = 1024
+let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: Int(size),
+    pixelsHigh: Int(size),
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+)!
+rep.size = NSSize(width: size, height: size)
 
-def chunk(tag, data):
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+NSGraphicsContext.saveGraphicsState()
+let ctx = NSGraphicsContext(bitmapImageRep: rep)!
+NSGraphicsContext.current = ctx
 
-ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
-with open(path, "wb") as f:
-    f.write(png)
-PY
+let rect = NSRect(x: 0, y: 0, width: size, height: size)
+let path = NSBezierPath(roundedRect: rect, xRadius: 225, yRadius: 225)
+path.addClip()
+
+let gradient = NSGradient(
+    starting: NSColor(calibratedRed: 0.145, green: 0.388, blue: 0.922, alpha: 1.0), // #2563EB
+    ending: NSColor(calibratedRed: 0.310, green: 0.275, blue: 0.898, alpha: 1.0)    // #4F46E5
+)!
+gradient.draw(in: rect, angle: -45)
+
+let font = NSFont(name: "PingFangSC-Semibold", size: 580)
+    ?? NSFont.systemFont(ofSize: 580, weight: .bold)
+let attrs: [NSAttributedString.Key: Any] = [
+    .font: font,
+    .foregroundColor: NSColor.white
+]
+let glyph = NSString(string: "译")
+let textSize = glyph.size(withAttributes: attrs)
+let textOrigin = NSPoint(
+    x: (size - textSize.width) / 2,
+    y: (size - textSize.height) / 2 - 14
+)
+glyph.draw(at: textOrigin, withAttributes: attrs)
+
+NSGraphicsContext.restoreGraphicsState()
+
+let pngData = rep.representation(using: .png, properties: [:])!
+try pngData.write(to: URL(fileURLWithPath: outPath))
+SWIFT
 
 BASE_PNG="$ICONSET_DIR/icon_512x512@2x.png"
 sips -z 16 16     "$BASE_PNG" --out "$ICONSET_DIR/icon_16x16.png"      >/dev/null
