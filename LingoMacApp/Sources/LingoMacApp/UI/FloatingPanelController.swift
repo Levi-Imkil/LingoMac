@@ -234,13 +234,13 @@ public final class FloatingPanelController {
 
         let hosting = NSHostingController(rootView: SettingsView(appState: appState))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "LingoMac 设置"
-        window.minSize = NSSize(width: 620, height: 460)
+        window.minSize = NSSize(width: 660, height: 480)
         window.isReleasedWhenClosed = false
         window.contentViewController = hosting
         window.center()

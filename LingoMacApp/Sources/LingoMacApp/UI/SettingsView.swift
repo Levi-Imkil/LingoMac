@@ -2,35 +2,99 @@ import AppKit
 import LingoMacCore
 import SwiftUI
 
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case models
+    case translation
+    case hotkeys
+    case chrome
+    case about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .models: return "模型 API"
+        case .translation: return "翻译与截图"
+        case .hotkeys: return "快捷键"
+        case .chrome: return "Chrome 插件"
+        case .about: return "关于"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: return "gearshape"
+        case .models: return "cpu"
+        case .translation: return "camera.viewfinder"
+        case .hotkeys: return "command"
+        case .chrome: return "globe"
+        case .about: return "info.circle"
+        }
+    }
+}
+
 public struct SettingsView: View {
     @ObservedObject var appState: AppState
+    @State private var selectedTab: SettingsTab = .general
 
     public init(appState: AppState) {
         self.appState = appState
     }
 
     public var body: some View {
-        TabView {
-            GeneralSettingsTab(appState: appState)
-                .tabItem { Label("通用", systemImage: "gearshape") }
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(SettingsTab.allCases) { tab in
+                    let isSelected = selectedTab == tab
+                    Button {
+                        selectedTab = tab
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                            Text(tab.title)
+                                .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-            ModelsSettingsTab(appState: appState)
-                .tabItem { Label("模型 API", systemImage: "cpu") }
+            Divider()
 
-            TranslationScreenshotTab(appState: appState)
-                .tabItem { Label("翻译与截图", systemImage: "camera.viewfinder") }
-
-            HotkeysSettingsTab(appState: appState)
-                .tabItem { Label("快捷键", systemImage: "command") }
-
-            ChromeBridgeTab(appState: appState)
-                .tabItem { Label("Chrome 插件", systemImage: "globe") }
-
-            AboutSettingsTab(appState: appState)
-                .tabItem { Label("关于", systemImage: "info.circle") }
+            Group {
+                switch selectedTab {
+                case .general:
+                    GeneralSettingsTab(appState: appState)
+                case .models:
+                    ModelsSettingsTab(appState: appState)
+                case .translation:
+                    TranslationScreenshotTab(appState: appState)
+                case .hotkeys:
+                    HotkeysSettingsTab(appState: appState)
+                case .chrome:
+                    ChromeBridgeTab(appState: appState)
+                case .about:
+                    AboutSettingsTab(appState: appState)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(16)
-        .frame(minWidth: 640, minHeight: 480)
+        .frame(minWidth: 660, minHeight: 480)
     }
 }
 
