@@ -10,6 +10,7 @@ private final class KeyablePopoverPanel: NSPanel {
 public final class FloatingPanelController {
     private var translatorPanel: NSPanel?
     private var settingsWindow: NSWindow?
+    private var settingsHostingController: NSHostingController<SettingsView>?
     private var updateWindow: NSWindow?
     private var screenshotPopoverPanel: NSPanel?
     private var outsideClickMonitor: Any?
@@ -233,6 +234,8 @@ public final class FloatingPanelController {
         }
 
         let hosting = NSHostingController(rootView: SettingsView(appState: appState))
+        hosting.sizingOptions = []
+
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
             styleMask: [.titled, .closable, .resizable],
@@ -240,11 +243,36 @@ public final class FloatingPanelController {
             defer: false
         )
         window.title = "LingoMac 设置"
+        window.titleVisibility = .visible
+        window.titlebarAppearsTransparent = false
         window.minSize = NSSize(width: 660, height: 480)
         window.isReleasedWhenClosed = false
-        window.contentViewController = hosting
+
+        let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        window.contentView = container
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(hosting.view)
+
+        if let layoutGuide = window.contentLayoutGuide as? NSLayoutGuide {
+            NSLayoutConstraint.activate([
+                hosting.view.topAnchor.constraint(equalTo: layoutGuide.topAnchor),
+                hosting.view.bottomAnchor.constraint(equalTo: layoutGuide.bottomAnchor),
+                hosting.view.leadingAnchor.constraint(equalTo: layoutGuide.leadingAnchor),
+                hosting.view.trailingAnchor.constraint(equalTo: layoutGuide.trailingAnchor)
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                hosting.view.topAnchor.constraint(equalTo: container.topAnchor),
+                hosting.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                hosting.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                hosting.view.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+            ])
+        }
+
+        window.setContentSize(NSSize(width: 700, height: 520))
         window.center()
 
+        settingsHostingController = hosting
         settingsWindow = window
         return window
     }
