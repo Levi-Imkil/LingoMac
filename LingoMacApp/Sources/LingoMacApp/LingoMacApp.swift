@@ -1,10 +1,13 @@
 import AppKit
+import Carbon
 import LingoMacCore
 
 @MainActor
 final class LingoMacDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var launchAtLoginMenuItem: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
+    private var activeObserver: NSObjectProtocol?
     private let appState = AppState()
     private lazy var windowController = FloatingPanelController(appState: appState)
 
@@ -40,13 +43,32 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         appState.onUpdateBadgeChanged = { [weak self] release in
             self?.refreshUpdateStatusItem(release: release)
         }
+        appState.onLaunchAtLoginStatusChanged = { [weak self] enabled in
+            self?.launchAtLoginMenuItem?.state = enabled ? .on : .off
+        }
 
         appState.bootstrap()
-        // Show the main translator window on first launch so user sees it immediately
-        windowController.showTranslator()
+        if !isLaunchedAsLoginItem() {
+            // Show the main translator window on manual launch; stay silent in menu bar when launched at login
+            windowController.showTranslator()
+        }
+
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.appState.refreshLaunchAtLoginStatus()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
+        }
         appState.shutdown()
     }
 
@@ -83,6 +105,16 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        let launchAtLoginItem = NSMenuItem(
+            title: "开机自动启动",
+            action: #selector(toggleLaunchAtLoginMenuAction),
+            keyEquivalent: ""
+        )
+        launchAtLoginItem.target = self
+        launchAtLoginItem.state = appState.isLaunchAtLoginEnabled ? .on : .off
+        menu.addItem(launchAtLoginItem)
+        launchAtLoginMenuItem = launchAtLoginItem
 
         let checkUpdateItem = NSMenuItem(
             title: "检查更新...",
@@ -142,6 +174,18 @@ final class LingoMacDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         windowController.showSettings()
+    }
+
+    @objc private func toggleLaunchAtLoginMenuAction() {
+        appState.setLaunchAtLogin(!appState.isLaunchAtLoginEnabled)
+    }
+
+    private func isLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else {
+            return false
+        }
+        return event.eventID == AEEventID(kAEOpenApplication)
+            && event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
     }
 
     @objc private func checkUpdatesMenuAction() {

@@ -17,6 +17,7 @@ public final class AppState: ObservableObject {
     public let bridgeServer: LocalBridgeServer
     public let hotkeyManager: GlobalHotkeyManager
     public let updateService: GitHubUpdateService
+    public let launchAtLoginService: LaunchAtLoginService
     private let notificationHelper = UpdateNotificationHelper()
 
     @Published public var settings: AppSettings
@@ -24,6 +25,12 @@ public final class AppState: ObservableObject {
     @Published public var bridgeStatus: LocalBridgeStatus = .stopped
     @Published public var updateState: UpdateCheckState = .idle
     @Published public var isUpdateBannerDismissed: Bool = false
+    @Published public var launchAtLoginStatus: LaunchAtLoginStatus = .notRegistered
+    @Published public var launchAtLoginError: String?
+
+    public var isLaunchAtLoginEnabled: Bool {
+        launchAtLoginStatus.isEffectivelyEnabled
+    }
 
     @Published public var activeTab: MainTab = .translate
     @Published public var sourceText: String = ""
@@ -63,6 +70,7 @@ public final class AppState: ObservableObject {
     public var onHideScreenshotPopover: (() -> Void)?
     public var onUpdateAlwaysOnTop: ((Bool) -> Void)?
     public var onUpdateBadgeChanged: ((UpdateReleaseInfo?) -> Void)?
+    public var onLaunchAtLoginStatusChanged: ((Bool) -> Void)?
 
     private var currentTask: Task<Void, Never>?
     private var popoverTask: Task<Void, Never>?
@@ -83,6 +91,7 @@ public final class AppState: ObservableObject {
         self.bridgeServer = server
         self.hotkeyManager = GlobalHotkeyManager()
         self.updateService = GitHubUpdateService()
+        self.launchAtLoginService = LaunchAtLoginService()
 
         self.settings = store.settings
         self.history = store.history
@@ -120,6 +129,7 @@ public final class AppState: ObservableObject {
         notificationHelper.configure { [weak self] in
             self?.onShowUpdateWindow?()
         }
+        refreshLaunchAtLoginStatus()
         restartUpdateScheduler()
     }
 
@@ -469,6 +479,33 @@ public final class AppState: ObservableObject {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    // MARK: - Launch at Login
+
+    public func refreshLaunchAtLoginStatus() {
+        let status = launchAtLoginService.currentStatus()
+        launchAtLoginStatus = status
+        if status == .enabled || status == .notRegistered {
+            launchAtLoginError = nil
+        }
+        onLaunchAtLoginStatusChanged?(isLaunchAtLoginEnabled)
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginError = nil
+        do {
+            let newStatus = try launchAtLoginService.setEnabled(enabled)
+            launchAtLoginStatus = newStatus
+        } catch {
+            launchAtLoginError = error.localizedDescription
+            launchAtLoginStatus = launchAtLoginService.currentStatus()
+        }
+        onLaunchAtLoginStatusChanged?(isLaunchAtLoginEnabled)
+    }
+
+    public func openLoginItemsSettings() {
+        launchAtLoginService.openLoginItemsSettings()
     }
 
     // MARK: - Auto Update Checking & Downloading

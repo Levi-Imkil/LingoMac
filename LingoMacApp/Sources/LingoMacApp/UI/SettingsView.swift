@@ -11,6 +11,9 @@ public struct SettingsView: View {
 
     public var body: some View {
         TabView {
+            GeneralSettingsTab(appState: appState)
+                .tabItem { Label("通用", systemImage: "gearshape") }
+
             ModelsSettingsTab(appState: appState)
                 .tabItem { Label("模型 API", systemImage: "cpu") }
 
@@ -28,6 +31,62 @@ public struct SettingsView: View {
         }
         .padding(16)
         .frame(minWidth: 640, minHeight: 480)
+    }
+}
+
+private struct GeneralSettingsTab: View {
+    @ObservedObject var appState: AppState
+
+    var body: some View {
+        Form {
+            Section("启动与窗口") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("开机自动启动 LingoMac", isOn: Binding(
+                        get: { appState.isLaunchAtLoginEnabled },
+                        set: { appState.setLaunchAtLogin($0) }
+                    ))
+                    Text("登录 macOS 时静默启动并常驻菜单栏")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                if appState.launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: 10) {
+                        Text("需要在 macOS「系统设置 → 通用 → 登录项」中允许 LingoMac")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("打开登录项设置") {
+                            appState.openLoginItemsSettings()
+                        }
+                        .controlSize(.small)
+                    }
+                } else if appState.launchAtLoginStatus == .unavailableOutsideAppBundle {
+                    Text("当前以开发二进制运行，打包为 LingoMac.app 后即可启用开机启动。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                if let error = appState.launchAtLoginError {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.red)
+                }
+
+                Toggle("翻译窗口始终置顶", isOn: Binding(
+                    get: { appState.settings.alwaysOnTop },
+                    set: { enabled in
+                        var copy = appState.settings
+                        copy.alwaysOnTop = enabled
+                        appState.persistSettings(copy)
+                    }
+                ))
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            appState.refreshLaunchAtLoginStatus()
+        }
     }
 }
 
@@ -705,6 +764,37 @@ private struct AboutSettingsTab: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Button {
+                            appState.checkForUpdates(manual: true)
+                        } label: {
+                            if case .checking = appState.updateState {
+                                ProgressView().scaleEffect(0.6)
+                            } else {
+                                Label("立即检查更新", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled({
+                            if case .checking = appState.updateState { return true }
+                            return false
+                        }())
+
+                        if appState.updateState.availableRelease != nil {
+                            Button("打开更新详情") {
+                                appState.onShowUpdateWindow?()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        Spacer()
+                    }
+
+                    updateStatusLine
+                }
+                .padding(.vertical, 2)
             }
 
             Section("定时检查策略") {
@@ -743,36 +833,6 @@ private struct AboutSettingsTab: View {
                         .controlSize(.small)
                     }
                 }
-            }
-
-            Section("立即检查") {
-                HStack(spacing: 12) {
-                    Button {
-                        appState.checkForUpdates(manual: true)
-                    } label: {
-                        if case .checking = appState.updateState {
-                            ProgressView().scaleEffect(0.6)
-                        } else {
-                            Label("立即检查更新", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled({
-                        if case .checking = appState.updateState { return true }
-                        return false
-                    }())
-
-                    if appState.updateState.availableRelease != nil {
-                        Button("打开更新详情") {
-                            appState.onShowUpdateWindow?()
-                        }
-                        .buttonStyle(.bordered)
-                    }
-
-                    Spacer()
-                }
-
-                updateStatusLine
             }
         }
         .formStyle(.grouped)

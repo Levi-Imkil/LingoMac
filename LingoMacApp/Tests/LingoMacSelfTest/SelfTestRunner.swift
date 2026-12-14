@@ -77,7 +77,8 @@ struct LingoMacSelfTestRunner {
             ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge),
             ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService),
             ("SettingsStore ISO-8601 persistence round-trip and backup safety", testSettingsStoreRoundTripAndBackup),
-            ("UpdateInstaller target resolution and DMG validation", testUpdateInstaller)
+            ("UpdateInstaller target resolution and DMG validation", testUpdateInstaller),
+            ("LaunchAtLoginService bundle guard, state transitions, and error handling", testLaunchAtLoginService)
         ]
 
         var passed = 0
@@ -666,5 +667,85 @@ struct LingoMacSelfTestRunner {
             threwInvalid = true
         }
         try assertTrue(threwInvalid)
+    }
+
+    static func testLaunchAtLoginService() throws {
+        final class MockLaunchAtLoginBackend: LaunchAtLoginBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var currentStatus: LaunchAtLoginStatus = .notRegistered
+            var registerResultStatus: LaunchAtLoginStatus = .enabled
+            var shouldThrowOnRegister = false
+            var openedSettingsCount = 0
+
+            func status() -> LaunchAtLoginStatus {
+                lock.lock()
+                defer { lock.unlock() }
+                return currentStatus
+            }
+
+            func register() throws {
+                lock.lock()
+                defer { lock.unlock() }
+                if shouldThrowOnRegister {
+                    throw NSError(domain: "TestLaunchAtLogin", code: 1, userInfo: [NSLocalizedDescriptionKey: "mock failure"])
+                }
+                currentStatus = registerResultStatus
+            }
+
+            func unregister() throws {
+                lock.lock()
+                defer { lock.unlock() }
+                currentStatus = .notRegistered
+            }
+
+            func openSystemSettings() {
+                lock.lock()
+                defer { lock.unlock() }
+                openedSettingsCount += 1
+            }
+        }
+
+        let backend = MockLaunchAtLoginBackend()
+
+        // Outside .app bundle -> unavailable
+        let devService = LaunchAtLoginService(backend: backend, isAppBundleProvider: { false })
+        try assertEqual(devService.currentStatus(), .unavailableOutsideAppBundle)
+        var threwOutsideBundle = false
+        do {
+            try devService.setEnabled(true)
+        } catch LaunchAtLoginError.unavailableOutsideAppBundle {
+            threwOutsideBundle = true
+        }
+        try assertTrue(threwOutsideBundle)
+
+        // Inside .app bundle -> enable, requiresApproval, disable, error propagation
+        let appService = LaunchAtLoginService(backend: backend, isAppBundleProvider: { true })
+        try assertEqual(appService.currentStatus(), .notRegistered)
+        try assertTrue(!appService.currentStatus().isEffectivelyEnabled)
+
+        let enabledStatus = try appService.setEnabled(true)
+        try assertEqual(enabledStatus, .enabled)
+        try assertTrue(enabledStatus.isEffectivelyEnabled)
+
+        backend.registerResultStatus = .requiresApproval
+        let approvalStatus = try appService.setEnabled(true)
+        try assertEqual(approvalStatus, .requiresApproval)
+        try assertTrue(approvalStatus.isEffectivelyEnabled)
+
+        let disabledStatus = try appService.setEnabled(false)
+        try assertEqual(disabledStatus, .notRegistered)
+        try assertTrue(!disabledStatus.isEffectivelyEnabled)
+
+        backend.shouldThrowOnRegister = true
+        var threwOpFailed = false
+        do {
+            try appService.setEnabled(true)
+        } catch LaunchAtLoginError.operationFailed {
+            threwOpFailed = true
+        }
+        try assertTrue(threwOpFailed)
+
+        appService.openLoginItemsSettings()
+        try assertEqual(backend.openedSettingsCount, 1)
     }
 }

@@ -20,7 +20,8 @@ let package = Package(
                 .linkedFramework("Vision"),
                 .linkedFramework("NaturalLanguage"),
                 .linkedFramework("Network"),
-                .linkedFramework("AppKit")
+                .linkedFramework("AppKit"),
+                .linkedFramework("ServiceManagement")
             ]
         ),
         .executableTarget(
