@@ -51,6 +51,23 @@ cd LingoMacApp && swift run LingoMacSelfTest
 cd ChromeExtension && node --test tests/extractor.test.mjs
 ```
 
+## Android 客户端（`LingoAndroid/`）
+
+同仓包含基于 **Kotlin / Jetpack Compose** 的 Android 原生翻译客户端（`:core` 核心引擎 + `:app` 界面与系统集成，`minSdk=26` / `targetSdk=35`）：
+
+- **多厂商模型与源外文指定**：复用 OpenAI / Anthropic / Gemini 原生协议与 Tailscale/LAN 代理绕过；顶部支持 `自动检测外文 → 中文` 及 7 种具体源外文（如 `日本語 → 中文` 防纯汉字误判），右侧支持自定义 `中文 → 目标外文`。
+- **多模态整图直译 & 分界线 OCR 分块连线**：多模态模式默认流式整图翻译（支持双指缩放与全屏看图），可一键切换「连线对照」；离线 OCR 引入横/竖视觉分界线检测、段落聚合与孤立数字/单字去噪，默认「仅选中连线」并在选中后平滑放大居中定位。
+- **耳机同声传译 & 系统级集成**：支持 Gemini Live / OpenAI Realtime 双协议、耳机/扬声器自动路由、悬浮球一键无损截屏跳回翻译、下拉快捷磁贴、划词与分享翻译、折叠屏/宽屏自适应分栏及应用内 GitHub 更新检测。
+
+```bash
+cd LingoAndroid
+# 运行核心引擎单元测试与 Debug 编译校验
+./gradlew :core:test :app:compileDebugKotlin --no-daemon
+
+# 构建 Debug 测试 APK
+./gradlew :app:assembleDebug --no-daemon
+```
+
 ## 安全与许可
 
 - 安全与隐私架构说明请参见 [SECURITY.md](SECURITY.md)。
