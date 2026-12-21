@@ -50,6 +50,16 @@ data class SemanticVersion(
             return SemanticVersion(major, minor, patch, pre)
         }
 
+        fun parseAndroidTag(raw: String): SemanticVersion? {
+            val trimmed = raw.trim()
+            val stripped = if (trimmed.startsWith("android-", ignoreCase = true)) {
+                trimmed.substring("android-".length)
+            } else {
+                trimmed
+            }
+            return parse(stripped)
+        }
+
         private fun comparePreRelease(lhs: String, rhs: String): Int {
             val lParts = lhs.split('.')
             val rParts = rhs.split('.')

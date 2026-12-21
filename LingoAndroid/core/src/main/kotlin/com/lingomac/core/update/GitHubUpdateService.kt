@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -38,10 +39,10 @@ class GitHubUpdateService(
     ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
         val repo = normalizedRepository(repository)
 
-        val (releaseCode, releaseBody, rateLimited) = fetchJSON("https://api.github.com/repos/$repo/releases/latest")
+        val (releaseCode, releaseBody, rateLimited) = fetchJSON("https://api.github.com/repos/$repo/releases?per_page=20")
         when {
             releaseCode == 200 -> {
-                parseReleaseJSON(releaseBody, repo)?.let { info ->
+                parseLatestAndroidReleaseJSON(releaseBody, repo)?.let { info ->
                     return@withContext if (info.version > currentVersion) {
                         UpdateCheckOutcome.UpdateAvailable(info)
                     } else {
@@ -52,10 +53,10 @@ class GitHubUpdateService(
             releaseCode != 404 -> throwForHttpError(releaseCode, releaseBody, rateLimited)
         }
 
-        val (tagsCode, tagsBody, tagsRateLimited) = fetchJSON("https://api.github.com/repos/$repo/tags?per_page=20")
+        val (tagsCode, tagsBody, tagsRateLimited) = fetchJSON("https://api.github.com/repos/$repo/tags?per_page=30")
         when (tagsCode) {
             200 -> {
-                parseHighestTagJSON(tagsBody, repo)?.let { info ->
+                parseHighestAndroidTagJSON(tagsBody, repo)?.let { info ->
                     return@withContext if (info.version > currentVersion) {
                         UpdateCheckOutcome.UpdateAvailable(info)
                     } else {
@@ -202,8 +203,42 @@ class GitHubUpdateService(
 
         fun parseReleaseJSON(raw: String, repository: String): UpdateReleaseInfo? {
             val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+            return parseReleaseObject(root, repository) { SemanticVersion.parse(it) }
+        }
+
+        fun parseLatestAndroidReleaseJSON(raw: String, repository: String): UpdateReleaseInfo? {
+            val list = runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return null
+            var best: UpdateReleaseInfo? = null
+            var bestIsAndroidTag = false
+
+            for (entry in list) {
+                val obj = entry as? JsonObject ?: continue
+                if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
+                if (obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true) continue
+                val tagName = obj["tag_name"]?.jsonPrimitive?.contentOrNull ?: continue
+                val isAndroidTag = tagName.startsWith("android-", ignoreCase = true)
+                val info = parseReleaseObject(obj, repository) { SemanticVersion.parseAndroidTag(it) } ?: continue
+                if (!isAndroidTag && info.apkAsset == null) continue
+
+                val currentBest = best
+                if (currentBest == null ||
+                    info.version > currentBest.version ||
+                    (info.version == currentBest.version && isAndroidTag && !bestIsAndroidTag)
+                ) {
+                    best = info
+                    bestIsAndroidTag = isAndroidTag
+                }
+            }
+            return best
+        }
+
+        private fun parseReleaseObject(
+            root: JsonObject,
+            repository: String,
+            versionParser: (String) -> SemanticVersion?
+        ): UpdateReleaseInfo? {
             val tagName = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: return null
-            val version = SemanticVersion.parse(tagName) ?: return null
+            val version = versionParser(tagName) ?: return null
 
             val htmlStr = root["html_url"]?.jsonPrimitive?.contentOrNull
                 ?: "https://github.com/$repository/releases/tag/$tagName"
@@ -239,6 +274,39 @@ class GitHubUpdateService(
                 publishedAtIso = publishedAt,
                 apkAsset = preferredAPK,
                 source = UpdateSource.RELEASE
+            )
+        }
+
+        fun parseHighestAndroidTagJSON(raw: String, repository: String): UpdateReleaseInfo? {
+            val list = runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return null
+            var bestTag: String? = null
+            var bestVer: SemanticVersion? = null
+
+            for (entry in list) {
+                val obj = entry as? JsonObject ?: continue
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                if (!name.startsWith("android-", ignoreCase = true)) continue
+                val ver = SemanticVersion.parseAndroidTag(name) ?: continue
+                if (bestVer == null || ver > bestVer) {
+                    bestTag = name
+                    bestVer = ver
+                }
+            }
+
+            val winnerTag = bestTag ?: return null
+            val winnerVer = bestVer ?: return null
+            val htmlStr = "https://github.com/$repository/releases/tag/$winnerTag"
+            if (!isTrustedGitHubURL(htmlStr)) return null
+
+            return UpdateReleaseInfo(
+                tagName = winnerTag,
+                version = winnerVer,
+                title = "LingoAndroid $winnerTag",
+                releaseNotes = "检测到新的 Android Git Tag（$winnerTag）。该版本暂未上传预编译 APK 附件，请前往 GitHub 页面查看。",
+                htmlURL = htmlStr,
+                publishedAtIso = null,
+                apkAsset = null,
+                source = UpdateSource.TAG
             )
         }
 

@@ -416,6 +416,88 @@ class CoreSelfTest {
     }
 
     @Test
+    fun androidUpdaterPicksIndependentAndroidTagReleaseOverMacRelease() {
+        assertEquals(SemanticVersion(1, 0, 9), SemanticVersion.parseAndroidTag("android-v1.0.9"))
+        assertEquals(SemanticVersion(1, 0, 10), SemanticVersion.parseAndroidTag("android-1.0.10"))
+
+        val releasesJSON = """
+            [
+              {
+                "tag_name": "v2.0.0",
+                "name": "LingoMac v2.0.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/v2.0.0",
+                "assets": [
+                  {"name": "LingoMac-2.0.0.dmg", "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/v2.0.0/LingoMac-2.0.0.dmg", "size": 100}
+                ]
+              },
+              {
+                "tag_name": "android-v1.0.11",
+                "name": "LingoAndroid v1.0.11 Draft",
+                "draft": true,
+                "prerelease": false,
+                "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/android-v1.0.11",
+                "assets": [
+                  {"name": "Lingo-1.0.11-release.apk", "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/android-v1.0.11/Lingo-1.0.11-release.apk", "size": 200}
+                ]
+              },
+              {
+                "tag_name": "android-v1.0.12-beta.1",
+                "name": "LingoAndroid v1.0.12 Beta",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/android-v1.0.12-beta.1",
+                "assets": [
+                  {"name": "Lingo-1.0.12-beta.1.apk", "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/android-v1.0.12-beta.1/Lingo-1.0.12-beta.1.apk", "size": 200}
+                ]
+              },
+              {
+                "tag_name": "android-v1.0.10",
+                "name": "LingoAndroid v1.0.10",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/android-v1.0.10",
+                "body": "Android release notes",
+                "assets": [
+                  {"name": "Lingo-1.0.10-release.apk", "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/android-v1.0.10/Lingo-1.0.10-release.apk", "size": 300}
+                ]
+              },
+              {
+                "tag_name": "android-v1.0.9",
+                "name": "LingoAndroid v1.0.9",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/Levi-Imkil/LingoMac/releases/tag/android-v1.0.9",
+                "assets": [
+                  {"name": "Lingo-1.0.9-release.apk", "browser_download_url": "https://github.com/Levi-Imkil/LingoMac/releases/download/android-v1.0.9/Lingo-1.0.9-release.apk", "size": 290}
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val selected = GitHubUpdateService.parseLatestAndroidReleaseJSON(releasesJSON, "Levi-Imkil/LingoMac")
+        assertNotNull(selected)
+        assertEquals("android-v1.0.10", selected!!.tagName)
+        assertEquals(SemanticVersion(1, 0, 10), selected.version)
+        assertEquals("Lingo-1.0.10-release.apk", selected.apkAsset?.name)
+        assertEquals(UpdateSource.RELEASE, selected.source)
+
+        val tagsJSON = """
+            [
+              {"name": "v2.0.0"},
+              {"name": "android-v1.0.9"},
+              {"name": "android-v1.0.10"}
+            ]
+        """.trimIndent()
+        val selectedTag = GitHubUpdateService.parseHighestAndroidTagJSON(tagsJSON, "Levi-Imkil/LingoMac")
+        assertNotNull(selectedTag)
+        assertEquals("android-v1.0.10", selectedTag!!.tagName)
+        assertEquals(SemanticVersion(1, 0, 10), selectedTag.version)
+        assertEquals(UpdateSource.TAG, selectedTag.source)
+    }
+
+    @Test
     fun settingsStoreRoundTripAndCorruptBackup() {
         val dir = Files.createTempDirectory("lingo_settings_test").toFile()
         try {
