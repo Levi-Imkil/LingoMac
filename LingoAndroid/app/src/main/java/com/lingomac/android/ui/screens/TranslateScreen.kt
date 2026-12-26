@@ -18,11 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,7 +79,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,7 +104,9 @@ fun TranslateScreen(
     val ui by appState.translateUi.collectAsState()
     val settings by appState.settings.collectAsState()
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val compactForIme = isImeVisible && !windowState.usesTwoPane
 
     var modelMenuExpanded by remember { mutableStateOf(false) }
     var sourceForeignMenuExpanded by remember { mutableStateOf(false) }
@@ -454,25 +458,65 @@ fun TranslateScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(if (compactForIme) 10.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactForIme) 6.dp else 8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text("原文", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         IconButton(
                             onClick = {
                                 clipboard.getText()?.text?.let { appState.updateSourceText(it) }
-                            }
+                            },
+                            modifier = Modifier.size(if (compactForIme) 32.dp else 40.dp)
                         ) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = "粘贴")
+                            Icon(
+                                Icons.Default.ContentPaste,
+                                contentDescription = "粘贴",
+                                modifier = Modifier.size(if (compactForIme) 18.dp else 22.dp)
+                            )
                         }
                         if (ui.sourceText.isNotEmpty() || ui.translatedText.isNotEmpty()) {
-                            IconButton(onClick = { appState.clearTranslation() }) {
-                                Icon(Icons.Default.Clear, contentDescription = "清空")
+                            IconButton(
+                                onClick = { appState.clearTranslation() },
+                                modifier = Modifier.size(if (compactForIme) 32.dp else 40.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "清空",
+                                    modifier = Modifier.size(if (compactForIme) 18.dp else 22.dp)
+                                )
+                            }
+                        }
+                        if (compactForIme) {
+                            if (ui.isTranslating) {
+                                OutlinedButton(
+                                    onClick = { appState.cancelTranslation() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("停止", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        appState.translateCurrentText()
+                                    },
+                                    enabled = ui.sourceText.isNotBlank(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("翻译", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -482,29 +526,33 @@ fun TranslateScreen(
                         onValueChange = { appState.updateSourceText(it) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .heightIn(min = 90.dp),
+                            .weight(1f),
                         placeholder = { Text("输入或粘贴文本，默认自动翻译为简体中文…") }
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        if (ui.isTranslating) {
-                            OutlinedButton(onClick = { appState.cancelTranslation() }) {
-                                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("停止")
-                            }
-                        } else {
-                            Button(
-                                onClick = { appState.translateCurrentText() },
-                                enabled = ui.sourceText.isNotBlank()
-                            ) {
-                                Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("翻译")
+                    if (!compactForIme) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (ui.isTranslating) {
+                                OutlinedButton(onClick = { appState.cancelTranslation() }) {
+                                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("停止")
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        appState.translateCurrentText()
+                                    },
+                                    enabled = ui.sourceText.isNotBlank()
+                                ) {
+                                    Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("翻译")
+                                }
                             }
                         }
                     }
@@ -633,6 +681,16 @@ fun TranslateScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
+                                }
+                                if (ui.canOfferManualVisionFallback && !ui.isTranslating) {
+                                    FilledTonalButton(
+                                        onClick = { appState.translateImageWithVisionDirectOnly() },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("改用多模态整图直译", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier
@@ -796,12 +854,44 @@ fun TranslateScreen(
                     .weight(1f)
             )
         } else {
-            AdaptiveSplitPane(
-                windowState = windowState,
-                modifier = Modifier.weight(1f),
-                firstPane = firstPaneContent,
-                secondPane = { secondPaneContent(Modifier.fillMaxSize()) }
-            )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (compactForIme && maxHeight < 300.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
+                        ) {
+                            firstPaneContent()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(148.dp)
+                        ) {
+                            secondPaneContent(Modifier.fillMaxSize())
+                        }
+                    }
+                } else {
+                    AdaptiveSplitPane(
+                        windowState = windowState,
+                        modifier = Modifier.fillMaxSize(),
+                        firstWeight = if (compactForIme) 1.65f else 1f,
+                        secondWeight = 1f,
+                        firstPane = firstPaneContent,
+                        secondPane = { secondPaneContent(Modifier.fillMaxSize()) }
+                    )
+                }
+            }
         }
     }
 

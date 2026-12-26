@@ -28,9 +28,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.lingomac.android.MainActivity
-import com.lingomac.android.storage.KeystoreSecretStore
+import com.lingomac.android.storage.LingoStoreProvider
 import com.lingomac.core.storage.SettingsStore
-import java.io.File
 import kotlin.math.abs
 
 class FloatingOverlayService : Service() {
@@ -64,10 +63,7 @@ class FloatingOverlayService : Service() {
         }
 
         activeInstance = this
-        settingsStore = SettingsStore(
-            directory = File(filesDir, "lingo_data"),
-            secrets = KeystoreSecretStore(this)
-        )
+        settingsStore = LingoStoreProvider.get(this)
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm

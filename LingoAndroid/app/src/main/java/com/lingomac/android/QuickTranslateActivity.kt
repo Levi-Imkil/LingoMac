@@ -49,8 +49,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lingomac.android.ocr.ImageDecodeHelper
 import com.lingomac.android.ocr.OfflineOcrService
-import com.lingomac.android.storage.KeystoreSecretStore
+import com.lingomac.android.storage.LingoStoreProvider
 import com.lingomac.android.ui.theme.LingoLogoBadge
 import com.lingomac.android.ui.theme.LingoTheme
 import com.lingomac.core.engine.TranslationEngine
@@ -58,23 +59,21 @@ import com.lingomac.core.models.ScreenshotMode
 import com.lingomac.core.models.TargetLanguage
 import com.lingomac.core.models.TranslationEntryKind
 import com.lingomac.core.security.CaptureHandoffStore
-import com.lingomac.core.storage.SettingsStore
-import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class QuickTranslateActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val settingsStore = SettingsStore(
-            directory = File(filesDir, "lingo_data"),
-            secrets = KeystoreSecretStore(this)
-        )
+        val settingsStore = LingoStoreProvider.get(this)
         val engine = TranslationEngine(settingsStore = settingsStore)
         val ocrService = OfflineOcrService()
 
         val textInput = extractTextInput(intent)
-        val imageBytes = extractImageBytes(intent, settingsStore.settings.screenshotMaxDimension)
+        val captureToken = extractCaptureToken(intent)
+        val sharedImageUri = extractSharedImageUri(intent)
 
         setContent {
             LingoTheme {
@@ -95,10 +94,30 @@ class QuickTranslateActivity : ComponentActivity() {
                                     translated = chunk.accumulated
                                 }
                             }
-                            imageBytes != null -> {
-                                if (settingsStore.settings.screenshotMode == ScreenshotMode.OCR_THEN_LLM) {
-                                    val bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                                        ?: throw IllegalStateException("无法解码截图")
+                            captureToken != null || sharedImageUri != null -> {
+                                val imageBytes = withContext(Dispatchers.IO) {
+                                    when {
+                                        captureToken != null -> {
+                                            val file = CaptureHandoffStore.consume(File(cacheDir, "captures"), captureToken)
+                                                ?: return@withContext null
+                                            try {
+                                                if (file.exists() && file.length() > 0L) file.readBytes() else null
+                                            } finally {
+                                                runCatching { file.delete() }
+                                            }
+                                        }
+                                        sharedImageUri != null -> {
+                                            ImageDecodeHelper.decodeUriForTranslation(this@QuickTranslateActivity, sharedImageUri)
+                                        }
+                                        else -> null
+                                    }
+                                }
+                                if (imageBytes == null || imageBytes.isEmpty()) {
+                                    error = "无法读取待翻译的图片"
+                                } else if (settingsStore.settings.screenshotMode == ScreenshotMode.OCR_THEN_LLM) {
+                                    val bmp = withContext(Dispatchers.Default) {
+                                        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                                    } ?: throw IllegalStateException("无法解码截图")
                                     val recognized = try {
                                         ocrService.recognizeText(bmp, settingsStore.settings.ocrLanguagePreset)
                                     } finally {
@@ -116,8 +135,20 @@ class QuickTranslateActivity : ComponentActivity() {
                                         }
                                     }
                                 } else {
+                                    val visionBytes = withContext(Dispatchers.Default) {
+                                        val bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                                            ?: return@withContext imageBytes
+                                        try {
+                                            ImageDecodeHelper.encodeBitmapForVisionApi(
+                                                bitmap = bmp,
+                                                maxDim = settingsStore.settings.screenshotMaxDimension.coerceAtLeast(1600)
+                                            )
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
                                     engine.streamTranslateImage(
-                                        imageBytes = imageBytes,
+                                        imageBytes = visionBytes,
                                         mimeType = "image/jpeg",
                                         requestedTarget = TargetLanguage.AUTO,
                                         recordKind = TranslationEntryKind.SCREENSHOT_VISION
@@ -229,43 +260,23 @@ class QuickTranslateActivity : ComponentActivity() {
         else -> null
     }
 
-    private fun extractImageBytes(intent: Intent?, maxDim: Int): ByteArray? {
-        if (intent?.action == ACTION_TRANSLATE_CAPTURE) {
-            val token = intent.getStringExtra(EXTRA_CAPTURE_TOKEN)
-            intent.removeExtra(EXTRA_CAPTURE_TOKEN)
-            val file = CaptureHandoffStore.consume(File(cacheDir, "captures"), token) ?: return null
-            return try {
-                file.readBytes()
-            } finally {
-                runCatching { file.delete() }
-            }
+    private fun extractCaptureToken(intent: Intent?): String? {
+        if (intent?.action != ACTION_TRANSLATE_CAPTURE) return null
+        val token = intent.getStringExtra(EXTRA_CAPTURE_TOKEN)
+        intent.removeExtra(EXTRA_CAPTURE_TOKEN)
+        return token
+    }
+
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) {
+            return null
         }
-        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
-            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM)
-            }
-            if (uri != null) {
-                return runCatching {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        val bmp = BitmapFactory.decodeStream(stream) ?: return null
-                        val longest = maxOf(bmp.width, bmp.height)
-                        val scaled = if (longest > maxDim) {
-                            val ratio = maxDim.toFloat() / longest
-                            Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt().coerceAtLeast(1), (bmp.height * ratio).toInt().coerceAtLeast(1), true)
-                        } else bmp
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                        if (scaled !== bmp) scaled.recycle()
-                        bmp.recycle()
-                        out.toByteArray()
-                    }
-                }.getOrNull()
-            }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
-        return null
     }
 
     companion object {

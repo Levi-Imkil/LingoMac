@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lingomac.android.state.LingoAppState
 import com.lingomac.android.ui.adaptive.rememberAdaptiveWindowState
@@ -124,20 +127,23 @@ fun LingoAppShell(appState: LingoAppState) {
             }
         }
     } else {
+        val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    LingoDestination.entries.forEach { dest ->
-                        NavigationBarItem(
-                            selected = activeTab == dest,
-                            onClick = { activeTab = dest },
-                            icon = { Icon(dest.icon, contentDescription = dest.label) },
-                            label = if (windowState.isCompactCoverScreen) null else {
-                                { Text(dest.label, maxLines = 1) }
-                            }
-                        )
+                if (!isImeVisible) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        LingoDestination.entries.forEach { dest ->
+                            NavigationBarItem(
+                                selected = activeTab == dest,
+                                onClick = { activeTab = dest },
+                                icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                label = if (windowState.isCompactCoverScreen) null else {
+                                    { Text(dest.label, maxLines = 1) }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -146,6 +152,7 @@ fun LingoAppShell(appState: LingoAppState) {
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             )
         }
     }

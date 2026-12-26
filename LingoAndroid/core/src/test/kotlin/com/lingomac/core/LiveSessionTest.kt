@@ -4,6 +4,7 @@ import com.lingomac.core.live.GeminiLiveCodec
 import com.lingomac.core.live.LiveServerEvent
 import com.lingomac.core.live.LiveSessionConfig
 import com.lingomac.core.live.LiveSessionEngine
+import com.lingomac.core.live.LiveSessionState
 import com.lingomac.core.live.LiveTranscriptAccumulator
 import com.lingomac.core.live.OpenAIRealtimeCodec
 import com.lingomac.core.models.AppSettings
@@ -17,13 +18,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class LiveSessionTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -285,6 +292,46 @@ class LiveSessionTest {
         val normalized = AppSettings(liveProfiles = listOf(retired)).normalized()
         assertEquals(LiveProviderProfile.GEMINI_LIVE_DEFAULT_MODEL, normalized.liveProfiles.single().model)
         assertFalse(normalized.liveProfiles.single().model.contains("09-2025"))
+    }
+
+    @Test
+    fun abortWithErrorCancelsConnectionAndRejectsMedia() {
+        // Hold the handshake locally so media can be queued without contacting a server.
+        val handshake = CompletableFuture<Call>()
+        val release = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            handshake.complete(chain.call())
+            release.await(10, TimeUnit.SECONDS)
+            throw IOException("Handshake stopped")
+        }.build()
+        val engine = LiveSessionEngine(baseClient = client)
+        try {
+            val config = LiveSessionConfig(
+                profile = LiveProviderPreset.GEMINI_LIVE_FLASH.makeProfile(),
+                apiKey = "test-key",
+                enableVision = true
+            )
+            engine.connect(config)
+            val call = handshake.get(5, TimeUnit.SECONDS)
+            val bytes = byteArrayOf(1, 2)
+            assertTrue(engine.sendAudioPcm16(bytes))
+            assertTrue(engine.sendVideoJpeg(bytes))
+
+            engine.abortWithError("boom")
+            assertTrue(call.isCanceled())
+            assertEquals(LiveSessionState.ERROR, engine.state.value)
+            assertEquals("boom", engine.lastError.value)
+            assertFalse(engine.sendAudioPcm16(bytes))
+            assertFalse(engine.sendVideoJpeg(bytes))
+        } finally {
+            release.countDown()
+            client.dispatcher.executorService.shutdown()
+        }
+        // The late failure callback must not overwrite the reason for aborting.
+        assertTrue(client.dispatcher.executorService.awaitTermination(5, TimeUnit.SECONDS))
+        assertEquals("boom", engine.lastError.value)
+        engine.abortWithError()
+        assertEquals("boom", engine.lastError.value)
     }
 
     @Test

@@ -16,7 +16,7 @@ import com.lingomac.android.ocr.ImageTranslationOverlayResult
 import com.lingomac.android.ocr.InImageTranslator
 import com.lingomac.android.ocr.LeaderLineMode
 import com.lingomac.android.ocr.OfflineOcrService
-import com.lingomac.android.storage.KeystoreSecretStore
+import com.lingomac.android.storage.LingoStoreProvider
 import com.lingomac.android.system.FloatingOverlayService
 import com.lingomac.android.update.ApkUpdateInstaller
 import com.lingomac.core.engine.TranslationEngine
@@ -35,7 +35,6 @@ import com.lingomac.core.models.TranslationEntryKind
 import com.lingomac.core.models.TranslationHistoryItem
 import com.lingomac.core.models.UpdateCheckOutcome
 import com.lingomac.core.models.UpdateReleaseInfo
-import com.lingomac.core.storage.SettingsStore
 import com.lingomac.core.update.GitHubUpdateService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +59,8 @@ data class TranslateUiState(
     val errorMessage: String? = null,
     val imagePreviewBytes: ByteArray? = null,
     val imageOverlayResult: ImageTranslationOverlayResult? = null,
-    val leaderLineMode: LeaderLineMode = LeaderLineMode.SELECTED_ONLY
+    val leaderLineMode: LeaderLineMode = LeaderLineMode.SELECTED_ONLY,
+    val canOfferManualVisionFallback: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -77,7 +77,8 @@ data class TranslateUiState(
             ((imagePreviewBytes == null && other.imagePreviewBytes == null) ||
                 (imagePreviewBytes != null && other.imagePreviewBytes != null && imagePreviewBytes.contentEquals(other.imagePreviewBytes))) &&
             imageOverlayResult == other.imageOverlayResult &&
-            leaderLineMode == other.leaderLineMode
+            leaderLineMode == other.leaderLineMode &&
+            canOfferManualVisionFallback == other.canOfferManualVisionFallback
     }
 
     override fun hashCode(): Int = sourceText.hashCode() * 31 + translatedText.hashCode()
@@ -94,26 +95,23 @@ sealed class UpdateUiState {
 }
 
 class LingoAppState(application: Application) : AndroidViewModel(application) {
-    val settingsStore = SettingsStore(
-        directory = File(application.filesDir, "lingo_data"),
-        secrets = KeystoreSecretStore(application)
-    )
+    val settingsStore = LingoStoreProvider.get(application)
     val engine = TranslationEngine(settingsStore = settingsStore)
     val offlineOcrService = OfflineOcrService()
     val inImageTranslator = InImageTranslator(offlineOcrService, engine)
     val updateService = GitHubUpdateService()
     val liveController = LiveTranslationController(
         settingsStore = settingsStore,
-        scope = viewModelScope
+        scope = viewModelScope,
+        onSessionTerminated = {
+            runCatching { LiveTranslationService.stop(getApplication()) }
+        }
     )
     private val audioRouteMonitor = AudioRouteMonitor(application)
     val audioRoute: StateFlow<AudioRouteState> = audioRouteMonitor.routeState
 
-    private val _settings = MutableStateFlow(settingsStore.settings)
-    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
-
-    private val _history = MutableStateFlow(settingsStore.history)
-    val history: StateFlow<List<TranslationHistoryItem>> = _history.asStateFlow()
+    val settings: StateFlow<AppSettings> = settingsStore.settingsFlow
+    val history: StateFlow<List<TranslationHistoryItem>> = settingsStore.historyFlow
 
     private val _translateUi = MutableStateFlow(
         TranslateUiState(
@@ -160,7 +158,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         }
         FloatingOverlayService.onOverlayEnabledChanged = { enabled ->
             viewModelScope.launch {
-                persistSettings(_settings.value.copy(floatingOverlayEnabled = enabled))
+                persistSettings(settings.value.copy(floatingOverlayEnabled = enabled))
             }
         }
         syncFloatingOverlayState()
@@ -169,7 +167,6 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
     fun syncFloatingOverlayState() {
         val ctx = getApplication<Application>()
         val current = settingsStore.settings
-        _settings.value = current
         if (current.floatingOverlayEnabled) {
             if (Settings.canDrawOverlays(ctx)) {
                 if (FloatingOverlayService.activeInstance == null) {
@@ -198,7 +195,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
     fun setForeignSourceLanguage(lang: TargetLanguage) {
         if (lang == TargetLanguage.ZH_HANS || lang == TargetLanguage.ZH_HANT) return
-        persistSettings(_settings.value.copy(foreignSourceLanguage = lang))
+        persistSettings(settings.value.copy(foreignSourceLanguage = lang))
         _translateUi.update { it.copy(requestedTarget = TargetLanguage.AUTO) }
     }
 
@@ -236,7 +233,8 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 fromCache = false,
                 errorMessage = null,
                 imagePreviewBytes = null,
-                imageOverlayResult = null
+                imageOverlayResult = null,
+                canOfferManualVisionFallback = false
             )
         }
     }
@@ -253,7 +251,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
         cancelTranslation()
         val requested = _translateUi.value.requestedTarget
-        val sourceHint = _settings.value.foreignSourceLanguage
+        val sourceHint = settings.value.foreignSourceLanguage
         _translateUi.update {
             it.copy(
                 translatedText = "",
@@ -261,6 +259,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 errorMessage = null,
                 imagePreviewBytes = null,
                 imageOverlayResult = null,
+                canOfferManualVisionFallback = false,
                 isTranslating = true
             )
         }
@@ -283,7 +282,6 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                _history.value = settingsStore.history
             } catch (_: CancellationException) {
                 // User cancelled
             } catch (e: Exception) {
@@ -297,7 +295,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
     fun translateImageUri(uri: Uri) {
         cancelTranslation()
         val requested = _translateUi.value.requestedTarget
-        val currentSettings = _settings.value
+        val currentSettings = settings.value
         _translateUi.update {
             it.copy(
                 sourceText = "",
@@ -306,6 +304,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 errorMessage = null,
                 imagePreviewBytes = null,
                 imageOverlayResult = null,
+                canOfferManualVisionFallback = false,
                 isTranslating = true
             )
         }
@@ -351,7 +350,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         if (bytes.isEmpty()) return
         cancelTranslation()
         val requested = _translateUi.value.requestedTarget
-        val currentSettings = _settings.value
+        val currentSettings = settings.value
         _translateUi.update {
             it.copy(
                 sourceText = "",
@@ -360,6 +359,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 errorMessage = null,
                 imagePreviewBytes = bytes,
                 imageOverlayResult = null,
+                canOfferManualVisionFallback = false,
                 isTranslating = true
             )
         }
@@ -424,15 +424,14 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
-            _history.value = settingsStore.history
             return
         }
 
         val bitmap = withContext(Dispatchers.Default) {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         } ?: throw IllegalStateException("无法解码图片")
-        val (overlay, visionJpegBytes) = try {
-            val res = inImageTranslator.translateBitmap(
+        val overlay = try {
+            inImageTranslator.translateBitmap(
                 bitmap = bitmap,
                 preset = currentSettings.ocrLanguagePreset,
                 requestedTarget = requested,
@@ -441,15 +440,6 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 allowVisionRefine = false,
                 sourceLanguageHint = currentSettings.foreignSourceLanguage
             )
-            val fallbackBytes = if (res == null && currentSettings.effectiveVisionProfile?.supportsVision == true) {
-                withContext(Dispatchers.Default) {
-                    ImageDecodeHelper.encodeBitmapForVisionApi(
-                        bitmap = bitmap,
-                        maxDim = currentSettings.screenshotMaxDimension.coerceAtLeast(1600)
-                    )
-                }
-            } else null
-            res to fallbackBytes
         } finally {
             bitmap.recycle()
         }
@@ -463,38 +453,28 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                     detectedLangLabel = overlay.detectedLangLabel,
                     effectiveTargetLabel = overlay.effectiveTargetLabel,
                     activeModelLabel = overlay.modelName,
+                    canOfferManualVisionFallback = false,
                     fromCache = false
                 )
             }
-            _history.value = settingsStore.history
-        } else if (visionJpegBytes != null) {
-            engine.streamTranslateImage(
-                imageBytes = visionJpegBytes,
-                mimeType = "image/jpeg",
-                requestedTarget = requested,
-                recordKind = TranslationEntryKind.SCREENSHOT_VISION,
-                sourceLanguageHint = currentSettings.foreignSourceLanguage
-            ).collect { chunk ->
-                _translateUi.update {
-                    it.copy(
-                        translatedText = chunk.accumulated,
-                        detectedLangLabel = chunk.detectedSourceLang?.displayName ?: "整图",
-                        effectiveTargetLabel = chunk.effectiveTargetLang.displayName,
-                        activeModelLabel = chunk.modelName,
-                        imageOverlayResult = null,
-                        fromCache = false
-                    )
-                }
-            }
-            _history.value = settingsStore.history
         } else {
-            _translateUi.update { it.copy(errorMessage = "未在图片中识别到文字") }
+            val canFallbackVision = currentSettings.effectiveVisionProfile?.supportsVision == true
+            _translateUi.update {
+                it.copy(
+                    errorMessage = if (canFallbackVision) {
+                        "未在图片中识别到文字（离线 OCR 模式未上传原图，可手动改用整图直译）"
+                    } else {
+                        "未在图片中识别到文字"
+                    },
+                    canOfferManualVisionFallback = canFallbackVision
+                )
+            }
         }
     }
 
     fun translateCurrentImageWithOcrLines() {
         val bytes = _translateUi.value.imagePreviewBytes ?: return
-        val currentSettings = _settings.value
+        val currentSettings = settings.value
         val requested = _translateUi.value.requestedTarget
         cancelTranslation()
         _translateUi.update {
@@ -504,6 +484,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 fromCache = false,
                 errorMessage = null,
                 imageOverlayResult = null,
+                canOfferManualVisionFallback = false,
                 isTranslating = true
             )
         }
@@ -536,13 +517,17 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                             detectedLangLabel = overlay.detectedLangLabel,
                             effectiveTargetLabel = overlay.effectiveTargetLabel,
                             activeModelLabel = overlay.modelName,
+                            canOfferManualVisionFallback = false,
                             fromCache = false
                         )
                     }
-                    _history.value = settingsStore.history
                 } else {
+                    val canFallbackVision = currentSettings.effectiveVisionProfile?.supportsVision == true
                     _translateUi.update {
-                        it.copy(errorMessage = "未检测到可分块连线的文字，可切换整图直译")
+                        it.copy(
+                            errorMessage = "未检测到可分块连线的文字，可切换整图直译",
+                            canOfferManualVisionFallback = canFallbackVision
+                        )
                     }
                 }
             } catch (_: CancellationException) {
@@ -557,7 +542,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
     fun translateImageWithVisionDirectOnly() {
         val bytes = _translateUi.value.imagePreviewBytes ?: return
-        val currentSettings = _settings.value
+        val currentSettings = settings.value
         if (currentSettings.effectiveVisionProfile?.supportsVision != true) {
             _translateUi.update { it.copy(errorMessage = "当前未配置支持视觉的多模态模型") }
             return
@@ -570,6 +555,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 fromCache = false,
                 errorMessage = null,
                 imageOverlayResult = null,
+                canOfferManualVisionFallback = false,
                 isTranslating = true
             )
         }
@@ -605,7 +591,6 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                _history.value = settingsStore.history
             } catch (_: CancellationException) {
                 // cancelled
             } catch (e: Exception) {
@@ -620,16 +605,16 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
     fun setChineseTargetLanguage(lang: TargetLanguage) {
         if (lang == TargetLanguage.AUTO || lang == TargetLanguage.ZH_HANS || lang == TargetLanguage.ZH_HANT) return
-        persistSettings(_settings.value.copy(chineseTargetLanguage = lang, autoChineseToEnglish = true))
+        persistSettings(settings.value.copy(chineseTargetLanguage = lang, autoChineseToEnglish = true))
         _liveForeignLanguage.value = lang
     }
 
     fun setLiveForeignLanguage(lang: TargetLanguage) {
         if (lang == TargetLanguage.AUTO || lang == TargetLanguage.ZH_HANS || lang == TargetLanguage.ZH_HANT) return
         _liveForeignLanguage.value = lang
-        persistSettings(_settings.value.copy(chineseTargetLanguage = lang))
+        persistSettings(settings.value.copy(chineseTargetLanguage = lang))
         if (isLiveRunning()) {
-            startLiveSession(enableVision = _isLiveVisionEnabled.value)
+            startLiveSession(enableVision = _isLiveVisionEnabled.value, preserveMicMute = true)
         }
     }
 
@@ -638,7 +623,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         // Listen & bidirectional default to headphone voice output; Speak mode defaults to silent big-text display
         _liveAudioOutputEnabled.value = mode != LiveInterpretMode.SPEAK_CHINESE_TO_FOREIGN
         if (isLiveRunning()) {
-            startLiveSession(enableVision = _isLiveVisionEnabled.value)
+            startLiveSession(enableVision = _isLiveVisionEnabled.value, preserveMicMute = true)
         }
     }
 
@@ -646,7 +631,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         val next = !_liveAudioOutputEnabled.value
         _liveAudioOutputEnabled.value = next
         if (isLiveRunning()) {
-            startLiveSession(enableVision = _isLiveVisionEnabled.value)
+            startLiveSession(enableVision = _isLiveVisionEnabled.value, preserveMicMute = true)
         }
     }
 
@@ -657,12 +642,16 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
     fun setLiveVisionEnabled(enabled: Boolean) {
         _isLiveVisionEnabled.value = enabled
+        liveController.setVisionEnabled(enabled)
     }
 
     fun sendLiveVideoFrame(jpegBytes: ByteArray): Boolean = liveController.sendVideoFrame(jpegBytes)
 
-    fun startLiveSession(enableVision: Boolean = _isLiveVisionEnabled.value) {
-        val profile = _settings.value.activeLiveProfile ?: return
+    fun startLiveSession(
+        enableVision: Boolean = _isLiveVisionEnabled.value,
+        preserveMicMute: Boolean = false
+    ) {
+        val profile = settings.value.activeLiveProfile ?: return
         val apiKey = apiKey(profile.id)
         val mode = _liveInterpretMode.value
         val config = LiveSessionConfig(
@@ -677,13 +666,12 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
             enableVision = enableVision
         )
         runCatching { LiveTranslationService.start(getApplication()) }
-        liveController.startSession(config)
+        liveController.startSession(config, preserveMicMute = preserveMicMute)
     }
 
     fun stopLiveSession() {
         liveController.stopSession()
         runCatching { LiveTranslationService.stop(getApplication()) }
-        _history.value = settingsStore.history
     }
 
     fun toggleMicMute() = liveController.toggleMicMute()
@@ -704,14 +692,14 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
                 errorMessage = null,
                 fromCache = false,
                 imagePreviewBytes = null,
-                imageOverlayResult = null
+                imageOverlayResult = null,
+                canOfferManualVisionFallback = false
             )
         }
     }
 
     fun clearHistory() {
         settingsStore.clearHistory()
-        _history.value = emptyList()
     }
 
     // MARK: - Settings & Profiles
@@ -719,24 +707,26 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
     fun persistSettings(updated: AppSettings) {
         val normalized = updated.normalized()
         settingsStore.saveSettings(normalized)
-        _settings.value = settingsStore.settings
         _translateUi.update {
             it.copy(activeModelLabel = normalized.activeProfile?.model.orEmpty())
         }
     }
 
     fun selectActiveProfile(id: String) {
-        persistSettings(_settings.value.copy(activeProfileID = id))
+        persistSettings(settings.value.copy(activeProfileID = id))
     }
 
     fun selectActiveLiveProfile(id: String) {
-        persistSettings(_settings.value.copy(activeLiveProfileID = id))
+        persistSettings(settings.value.copy(activeLiveProfileID = id))
+        if (isLiveRunning()) {
+            startLiveSession(enableVision = _isLiveVisionEnabled.value, preserveMicMute = true)
+        }
     }
 
     fun addProviderPreset(preset: ProviderPreset): ProviderProfile {
         val created = preset.makeProfile()
-        val updated = _settings.value.copy(
-            profiles = _settings.value.profiles + created,
+        val updated = settings.value.copy(
+            profiles = settings.value.profiles + created,
             activeProfileID = created.id
         )
         persistSettings(updated)
@@ -744,7 +734,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteProviderProfile(id: String) {
-        val cur = _settings.value
+        val cur = settings.value
         if (cur.profiles.size <= 1) return
         settingsStore.deleteAPIKey(id)
         val remaining = cur.profiles.filterNot { it.id == id }
@@ -760,8 +750,8 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
 
     fun addLivePreset(preset: LiveProviderPreset): LiveProviderProfile {
         val created = preset.makeProfile()
-        val updated = _settings.value.copy(
-            liveProfiles = _settings.value.liveProfiles + created,
+        val updated = settings.value.copy(
+            liveProfiles = settings.value.liveProfiles + created,
             activeLiveProfileID = created.id
         )
         persistSettings(updated)
@@ -769,7 +759,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteLiveProfile(id: String) {
-        val cur = _settings.value
+        val cur = settings.value
         if (cur.liveProfiles.size <= 1) return
         settingsStore.deleteAPIKey(id)
         val remaining = cur.liveProfiles.filterNot { it.id == id }
@@ -801,11 +791,10 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         _updateUi.value = UpdateUiState.Checking
         viewModelScope.launch {
             try {
-                val outcome = updateService.checkLatestVersion(_settings.value.updateRepository)
+                val outcome = updateService.checkLatestVersion(settings.value.updateRepository)
                 settingsStore.updateSettings {
                     it.copy(lastUpdateCheckAtEpochMs = System.currentTimeMillis())
                 }
-                _settings.value = settingsStore.settings
                 _updateUi.value = when (outcome) {
                     is UpdateCheckOutcome.UpToDate -> UpdateUiState.UpToDate(outcome.latestVersion?.toString())
                     is UpdateCheckOutcome.UpdateAvailable -> UpdateUiState.Available(outcome.info)
@@ -837,6 +826,7 @@ class LingoAppState(application: Application) : AndroidViewModel(application) {
         audioRouteMonitor.stop()
         translateJob?.cancel()
         liveController.stopSession()
+        runCatching { LiveTranslationService.stop(getApplication()) }
         if (LiveTranslationService.onStopRequested != null) {
             LiveTranslationService.onStopRequested = null
         }

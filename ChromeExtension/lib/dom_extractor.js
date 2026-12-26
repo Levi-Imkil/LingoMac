@@ -145,6 +145,37 @@
     return batches;
   }
 
+  function createSessionWorkerPool({ getSessionID, getConcurrency, executeBatch }) {
+    const queue = [];
+    let activeWorkers = 0;
+
+    function release() {
+      activeWorkers -= 1;
+      // A previous session may have occupied every slot when new work arrived.
+      if (queue.length) pump();
+    }
+
+    function pump() {
+      const limit = Math.max(1, Math.min(8, getConcurrency() || 3));
+      while (activeWorkers < limit && queue.length) {
+        const job = queue.shift();
+        if (job.sessionID !== getSessionID()) continue;
+        activeWorkers += 1;
+        executeBatch(job.batch, job.sessionID).then(release, release);
+      }
+    }
+
+    return {
+      enqueue(batches, sessionID) {
+        for (const batch of batches) queue.push({ batch, sessionID });
+        pump();
+      },
+      clearPending() {
+        queue.length = 0;
+      }
+    };
+  }
+
   function getRouteKey(urlString) {
     try {
       const u = new URL(urlString);
@@ -166,6 +197,7 @@
     extractCleanText,
     collectTranslatableElements,
     chunkBatchItems,
+    createSessionWorkerPool,
     getRouteKey
   };
 

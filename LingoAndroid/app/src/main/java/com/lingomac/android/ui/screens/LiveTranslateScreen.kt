@@ -120,8 +120,12 @@ fun LiveTranslateScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+    ) { _ ->
+        val hasRecordAudio = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasRecordAudio) {
             appState.startLiveSession(enableVision = visionEnabled)
         }
     }

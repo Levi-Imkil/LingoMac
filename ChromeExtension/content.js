@@ -18,10 +18,13 @@
   };
   let observer = null;
   let pendingQueue = [];
-  let batchQueue = [];
-  let activeWorkers = 0;
   let flushTimer = null;
   let translationSessionID = 0;
+  const workerPool = extractor.createSessionWorkerPool({
+    getSessionID: () => translationSessionID,
+    getConcurrency: () => batchConfig.concurrency,
+    executeBatch
+  });
   let idCounter = 0;
   const elementRegistry = new Map(); // id -> { element, text, placeholderEl }
 
@@ -266,25 +269,7 @@
       batchConfig.maxItems,
       batchConfig.maxChars
     );
-    for (const batch of batches) {
-      batchQueue.push({ batch, sessionID });
-    }
-    pumpWorkerPool(sessionID);
-  }
-
-  function pumpWorkerPool(sessionID) {
-    const maxConcurrency = Math.max(1, Math.min(8, batchConfig.concurrency || 3));
-    while (activeWorkers < maxConcurrency && batchQueue.length > 0) {
-      const job = batchQueue.shift();
-      if (!job || job.sessionID !== translationSessionID) continue;
-      activeWorkers += 1;
-      executeBatch(job.batch, job.sessionID).finally(() => {
-        activeWorkers = Math.max(0, activeWorkers - 1);
-        if (sessionID === translationSessionID) {
-          pumpWorkerPool(sessionID);
-        }
-      });
-    }
+    workerPool.enqueue(batches, sessionID);
   }
 
   function executeBatch(batch, sessionID) {
@@ -354,7 +339,7 @@
     translatedRouteKey = "";
     stopRouteWatcher();
     pendingQueue = [];
-    batchQueue = [];
+    workerPool.clearPending();
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;

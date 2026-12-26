@@ -29,6 +29,41 @@ test("chunkBatchItems splits by maxItems and maxChars", () => {
   assert.equal(batches.flat().length, 10);
 });
 
+test("old workers wake the new session after restore and immediate retranslation", async () => {
+  let sessionID = 1;
+  const started = [];
+  const workers = new Map();
+  const pool = extractor.createSessionWorkerPool({
+    getSessionID: () => sessionID,
+    getConcurrency: () => 2,
+    executeBatch(batch, id) {
+      started.push([batch, id]);
+      return new Promise((resolve, reject) => workers.set(batch, { resolve, reject }));
+    }
+  });
+
+  pool.enqueue(["old1", "old2", "pending"], sessionID);
+  sessionID += 1;
+  pool.clearPending();
+  sessionID += 1;
+  pool.enqueue(["stale"], 1);
+  pool.enqueue(["new1", "new2", "new3"], sessionID);
+  assert.deepEqual(started, [["old1", 1], ["old2", 1]]);
+
+  // No further enqueue or timer should be needed to start new work.
+  workers.get("old2").resolve();
+  await Promise.resolve();
+  assert.deepEqual(started.slice(2), [["new1", 3]]);
+  workers.get("old1").reject(new Error("request failed"));
+  await Promise.resolve();
+  assert.deepEqual(started.slice(2), [["new1", 3], ["new2", 3]]);
+  workers.get("new1").resolve();
+  await Promise.resolve();
+  assert.deepEqual(started.slice(2), [["new1", 3], ["new2", 3], ["new3", 3]]);
+  workers.get("new2").resolve();
+  workers.get("new3").resolve();
+});
+
 test("getRouteKey distinguishes SPA routes while ignoring in-page anchor hashes", () => {
   const base = extractor.getRouteKey("https://github.com/org/repo/issues/1");
   const withAnchor = extractor.getRouteKey("https://github.com/org/repo/issues/1#issuecomment-123");

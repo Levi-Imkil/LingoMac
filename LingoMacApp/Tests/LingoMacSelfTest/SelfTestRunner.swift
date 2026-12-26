@@ -77,7 +77,7 @@ struct LingoMacSelfTestRunner {
             ("TranslationEngine cache and BridgeRouter security & batch", testEngineAndBridge),
             ("SemanticVersion comparison and GitHub update service", testGitHubUpdateService),
             ("SettingsStore ISO-8601 persistence round-trip and backup safety", testSettingsStoreRoundTripAndBackup),
-            ("UpdateInstaller target resolution and DMG validation", testUpdateInstaller),
+            ("UpdateInstaller target resolution, verification and rollback", testUpdateInstaller),
             ("LaunchAtLoginService bundle guard, state transitions, and error handling", testLaunchAtLoginService)
         ]
 
@@ -667,6 +667,41 @@ struct LingoMacSelfTestRunner {
             threwInvalid = true
         }
         try assertTrue(threwInvalid)
+
+        let script = UpdateInstaller.buildInstallScript()
+        try assertTrue(script.contains(#"EXPECTED_BUNDLE_ID="${4:-com.lingomac.app}""#))
+        try assertTrue(script.contains(#"STAGE_APP="${TARGET_APP}.staging.$$""#))
+        try assertTrue(script.contains(#"BACKUP_APP="${TARGET_APP}.backup.$$""#))
+        try assertTrue(script.contains("trap cleanup EXIT"))
+        try assertTrue(script.contains("SWAPPED=0"))
+        try assertTrue(script.contains(#"[ "$SWAPPED" -ne 1 ]"#))
+        try assertTrue(script.contains(#"[ -d "$BACKUP_APP" ] && [ ! -d "$TARGET_APP" ]"#))
+        try assertTrue(script.contains(#"/bin/mv "$BACKUP_APP" "$TARGET_APP""#))
+        try assertTrue(!script.contains(#"/bin/rm -rf "$TARGET_APP""#))
+
+        // Both signatures must pass before removing quarantine or moving the installed app.
+        let steps = [
+            #"/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$SRC_APP/Contents/Info.plist""#,
+            #"[ "$BUNDLE_ID" = "$EXPECTED_BUNDLE_ID" ] || exit 1"#,
+            #"[ -x "$SRC_APP/Contents/MacOS/LingoMac" ]"#,
+            #"/usr/bin/codesign --verify --deep --strict "$SRC_APP""#,
+            #"/usr/bin/ditto "$SRC_APP" "$STAGE_APP""#,
+            #"/usr/bin/codesign --verify --deep --strict "$STAGE_APP""#,
+            #"/usr/bin/xattr -dr com.apple.quarantine "$STAGE_APP""#,
+            #"/bin/mv "$TARGET_APP" "$BACKUP_APP""#,
+            #"/bin/mv "$STAGE_APP" "$TARGET_APP""#,
+            "SWAPPED=1",
+            #"/bin/rm -rf "$BACKUP_APP""#,
+            #"/usr/bin/open "$TARGET_APP""#
+        ]
+        var cursor = script.startIndex
+        for step in steps {
+            let range = try unwrap(script.range(of: step), "Missing installer step: \(step)")
+            try assertTrue(range.lowerBound >= cursor, "Out-of-order installer step: \(step)")
+            cursor = range.upperBound
+        }
+        try assertEqual(script.components(separatedBy: "xattr -dr com.apple.quarantine").count, 2)
+        try assertTrue(!UpdateInstaller.buildInstallScript(expectedBundleIdentifier: "$(id)").contains("$(id)"))
     }
 
     static func testLaunchAtLoginService() throws {

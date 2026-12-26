@@ -135,7 +135,7 @@ class LiveSessionEngine(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (this@LiveSessionEngine.webSocket !== webSocket) return
-                this@LiveSessionEngine.webSocket = null
+                detachWebSocket()
                 val detail = formatWebSocketFailure(t, response)
                 _lastError.value = detail
                 _state.value = LiveSessionState.ERROR
@@ -144,7 +144,7 @@ class LiveSessionEngine(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (this@LiveSessionEngine.webSocket !== webSocket) return
-                this@LiveSessionEngine.webSocket = null
+                detachWebSocket()
                 if (code != 1000) {
                     val detail = "服务端关闭连接 ($code)：${reason.ifBlank { "请检查模型 ID、WebSocket 地址或 API Key" }}"
                     _lastError.value = detail
@@ -294,14 +294,12 @@ class LiveSessionEngine(
     private fun handleRawMessage(codec: LiveProtocolCodec, rawJson: String) {
         val parsed = codec.parseServerMessage(rawJson)
         for (event in parsed) {
+            if (activeCodec !== codec) return
             when (event) {
                 is LiveServerEvent.SessionReady -> {
                     _state.value = LiveSessionState.ACTIVE
                 }
-                is LiveServerEvent.Error -> {
-                    _lastError.value = event.message
-                    _state.value = LiveSessionState.ERROR
-                }
+                is LiveServerEvent.Error -> abortWithError(event.message)
                 is LiveServerEvent.InputTranscriptDelta,
                 is LiveServerEvent.OutputTextDelta,
                 is LiveServerEvent.TurnComplete -> {
@@ -352,12 +350,22 @@ class LiveSessionEngine(
         _transcriptState.value = accumulator.clear()
     }
 
-    fun disconnect() {
+    private fun detachWebSocket(): WebSocket? {
         val ws = webSocket
         webSocket = null
         activeCodec = null
         activeConfig = null
-        ws?.close(1000, "client_disconnect")
+        return ws
+    }
+
+    fun abortWithError(message: String? = null) {
+        detachWebSocket()?.cancel()
+        if (message != null) _lastError.value = message
+        _state.value = LiveSessionState.ERROR
+    }
+
+    fun disconnect() {
+        detachWebSocket()?.close(1000, "client_disconnect")
         _state.value = LiveSessionState.DISCONNECTED
     }
 }

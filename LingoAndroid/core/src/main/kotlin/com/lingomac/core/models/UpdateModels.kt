@@ -84,8 +84,8 @@ data class SemanticVersion(
 }
 
 object AppVersion {
-    const val CURRENT_STRING: String = "1.0.9"
-    val current: SemanticVersion = SemanticVersion.parse(CURRENT_STRING) ?: SemanticVersion(1, 0, 9)
+    const val CURRENT_STRING: String = "1.0.10"
+    val current: SemanticVersion = SemanticVersion.parse(CURRENT_STRING) ?: SemanticVersion(1, 0, 10)
 }
 
 @Serializable

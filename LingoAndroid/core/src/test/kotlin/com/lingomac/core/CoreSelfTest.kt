@@ -23,6 +23,7 @@ import com.lingomac.core.models.ProviderType
 import com.lingomac.core.models.SemanticVersion
 import com.lingomac.core.models.TargetLanguage
 import com.lingomac.core.models.TranslationEntryKind
+import com.lingomac.core.models.TranslationHistoryItem
 import com.lingomac.core.models.TranslationStyle
 import com.lingomac.core.models.UpdateCheckInterval
 import com.lingomac.core.models.UpdateException
@@ -51,6 +52,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private class MockLLMProvider(
     private val handler: (LLMTextRequest, ProviderProfile) -> String = { _, _ -> "模拟译文" }
@@ -526,6 +530,81 @@ class CoreSelfTest {
             val files = dir.list().orEmpty()
             assertTrue(files.any { it.startsWith("settings.backup-") && it.endsWith(".json") })
         } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun historyItem(index: Int) = TranslationHistoryItem(
+        id = "item-$index",
+        kind = TranslationEntryKind.TEXT,
+        sourceText = "Hello $index",
+        translatedText = "你好 $index",
+        targetLang = TargetLanguage.ZH_HANS,
+        modelName = "test"
+    )
+
+    @Test
+    fun settingsAndHistoryFlowsReflectEachChangeImmediately() {
+        val dir = Files.createTempDirectory("lingo_store_flows").toFile()
+        try {
+            val store = SettingsStore(dir)
+            val settings = store.settingsFlow
+            val history = store.historyFlow
+            assertEquals(store.settings, settings.value)
+            assertTrue(history.value.isEmpty())
+
+            store.updateSettings { it.copy(maxHistoryCount = 42) }
+            assertEquals(42, settings.value.maxHistoryCount)
+            assertEquals(store.settings, settings.value)
+            store.saveSettings(store.settings.copy(maxHistoryCount = 1))
+            assertEquals(10, settings.value.maxHistoryCount)
+            assertEquals(store.settings, settings.value)
+
+            val first = historyItem(1)
+            val second = historyItem(2)
+            store.appendHistory(first)
+            val firstSnapshot = history.value
+            assertEquals(listOf(first), firstSnapshot)
+            store.appendHistory(second)
+            assertEquals(listOf(second, first), history.value)
+            assertEquals(listOf(first), firstSnapshot)
+
+            val reopened = SettingsStore(dir)
+            assertEquals(settings.value, reopened.settingsFlow.value)
+            assertEquals(history.value, reopened.historyFlow.value)
+            store.clearHistory()
+            assertTrue(history.value.isEmpty())
+            assertTrue(SettingsStore(dir).history.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun concurrentHistoryAppendsPreserveEveryItemInMemoryAndOnDisk() {
+        val dir = Files.createTempDirectory("lingo_concurrent_history").toFile()
+        val workers = 4
+        val pool = Executors.newFixedThreadPool(workers)
+        try {
+            val store = SettingsStore(dir)
+            val items = List(80, ::historyItem)
+            store.updateSettings { it.copy(maxHistoryCount = items.size) }
+            val start = CyclicBarrier(workers)
+            val tasks = items.chunked(items.size / workers).map { batch ->
+                pool.submit {
+                    start.await(5, TimeUnit.SECONDS)
+                    batch.forEach(store::appendHistory)
+                }
+            }
+            tasks.forEach { it.get(15, TimeUnit.SECONDS) }
+
+            val history = store.history
+            assertEquals(items.size, history.size)
+            assertEquals(items.toSet(), history.toSet())
+            assertEquals(history, store.historyFlow.value)
+            assertEquals(history, SettingsStore(dir).history)
+        } finally {
+            pool.shutdownNow()
             dir.deleteRecursively()
         }
     }

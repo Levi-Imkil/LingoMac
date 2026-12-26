@@ -8,7 +8,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -29,6 +31,7 @@ fun LiveCameraPreview(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnJpegFrame by rememberUpdatedState(onJpegFrame)
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
 
     DisposableEffect(Unit) {
@@ -75,7 +78,7 @@ fun LiveCameraPreview(
                             scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
                             if (scaled !== bitmap) scaled.recycle()
                             bitmap.recycle()
-                            onJpegFrame(out.toByteArray())
+                            latestOnJpegFrame(out.toByteArray())
                         }
                     } catch (_: Exception) {
                         // Drop single frame on error to keep stream resilient

@@ -3,6 +3,9 @@ package com.lingomac.core.storage
 import com.lingomac.core.models.AppSettings
 import com.lingomac.core.models.TranslationHistoryItem
 import com.lingomac.core.models.sanitizeApiKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -18,16 +21,22 @@ class SettingsStore(
     private val lock = ReentrantLock()
 
     private var cachedSettings: AppSettings
-    private var cachedHistory: MutableList<TranslationHistoryItem>
+    private var cachedHistory: List<TranslationHistoryItem>
 
     init {
         if (!directory.exists()) {
             directory.mkdirs()
         }
 
-        cachedSettings = loadOrInitSettings()
-        cachedHistory = loadHistory().toMutableList()
+        cachedSettings = lock.withLock { loadOrInitSettings() }
+        cachedHistory = loadHistory()
     }
+
+    private val _settingsFlow = MutableStateFlow(cachedSettings)
+    val settingsFlow: StateFlow<AppSettings> = _settingsFlow.asStateFlow()
+
+    private val _historyFlow = MutableStateFlow(cachedHistory.toList())
+    val historyFlow: StateFlow<List<TranslationHistoryItem>> = _historyFlow.asStateFlow()
 
     private fun loadOrInitSettings(): AppSettings {
         if (!settingsFile.exists()) {
@@ -57,20 +66,16 @@ class SettingsStore(
         get() = lock.withLock { cachedSettings }
 
     fun updateSettings(mutate: (AppSettings) -> AppSettings) {
-        val snapshot = lock.withLock {
+        lock.withLock {
             val updated = mutate(cachedSettings).normalized()
+            writeFileAtomic(settingsFile, json.encodeToString(updated))
             cachedSettings = updated
-            updated
+            _settingsFlow.value = updated
         }
-        writeFileAtomic(settingsFile, json.encodeToString(snapshot))
     }
 
     fun saveSettings(newSettings: AppSettings) {
-        val normalized = newSettings.normalized()
-        lock.withLock {
-            cachedSettings = normalized
-        }
-        writeFileAtomic(settingsFile, json.encodeToString(normalized))
+        updateSettings { newSettings }
     }
 
     fun apiKey(profileID: String): String =
@@ -88,22 +93,25 @@ class SettingsStore(
         get() = lock.withLock { cachedHistory.toList() }
 
     fun appendHistory(item: TranslationHistoryItem) {
-        val snapshot = lock.withLock {
+        lock.withLock {
             val maxCount = cachedSettings.maxHistoryCount.coerceAtLeast(10)
-            cachedHistory.add(0, item)
-            if (cachedHistory.size > maxCount) {
-                cachedHistory = cachedHistory.take(maxCount).toMutableList()
+            val retained = minOf(cachedHistory.size, maxCount - 1)
+            val updated = buildList(retained + 1) {
+                add(item)
+                addAll(cachedHistory.subList(0, retained))
             }
-            cachedHistory.toList()
+            writeFileAtomic(historyFile, json.encodeToString(updated))
+            cachedHistory = updated
+            _historyFlow.value = updated
         }
-        writeFileAtomic(historyFile, json.encodeToString(snapshot))
     }
 
     fun clearHistory() {
         lock.withLock {
-            cachedHistory.clear()
+            runCatching { historyFile.delete() }
+            cachedHistory = emptyList()
+            _historyFlow.value = cachedHistory
         }
-        runCatching { historyFile.delete() }
     }
 
     private fun writeFileAtomic(target: File, content: String) {

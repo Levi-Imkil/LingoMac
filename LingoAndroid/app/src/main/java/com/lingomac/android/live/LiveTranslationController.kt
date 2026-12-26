@@ -22,7 +22,8 @@ class LiveTranslationController(
     private val engine: LiveSessionEngine = LiveSessionEngine(),
     private val captureManager: AudioCaptureManager = AudioCaptureManager(),
     private val playbackManager: AudioPlaybackManager = AudioPlaybackManager(),
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val onSessionTerminated: ((errorMessage: String?) -> Unit)? = null
 ) {
     val sessionState: StateFlow<LiveSessionState> = engine.state
     val transcript: StateFlow<LiveTranscriptSnapshot> = engine.transcriptState
@@ -44,14 +45,15 @@ class LiveTranslationController(
     private var activeConfig: LiveSessionConfig? = null
     private var lastRecordedSegmentId: String? = null
 
-    fun startSession(config: LiveSessionConfig) {
+    fun startSession(config: LiveSessionConfig, preserveMicMute: Boolean = false) {
+        val targetMicMuted = if (preserveMicMute) _isMicMuted.value else false
         stopSession()
         activeConfig = config
         _localError.value = null
         _isVisionEnabled.value = config.enableVision
-        _isMicMuted.value = false
+        _isMicMuted.value = targetMicMuted
         _isSpeakerMuted.value = !config.enableAudioOutput
-        captureManager.setMuted(false)
+        captureManager.setMuted(targetMicMuted)
         playbackManager.setMuted(!config.enableAudioOutput)
 
         eventsJob = scope.launch {
@@ -80,10 +82,17 @@ class LiveTranslationController(
                     }
                     is LiveServerEvent.Error -> {
                         _localError.value = event.message
+                        captureManager.stop()
+                        playbackManager.stop()
+                        engine.abortWithError(event.message)
+                        activeConfig = null
+                        onSessionTerminated?.invoke(event.message)
                     }
                     is LiveServerEvent.Closed -> {
                         captureManager.stop()
                         playbackManager.stop()
+                        activeConfig = null
+                        onSessionTerminated?.invoke(null)
                     }
                     else -> Unit
                 }
@@ -112,6 +121,10 @@ class LiveTranslationController(
         val next = !_isSpeakerMuted.value
         _isSpeakerMuted.value = next
         playbackManager.setMuted(next)
+    }
+
+    fun setVisionEnabled(enabled: Boolean) {
+        _isVisionEnabled.value = enabled
     }
 
     fun sendVideoFrame(jpegBytes: ByteArray): Boolean {
